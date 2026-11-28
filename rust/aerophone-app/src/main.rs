@@ -56,7 +56,68 @@ fn window_size() -> [f32; 2] {
         .unwrap_or([1320.0, 880.0])
 }
 
+/// Show a start-up problem: Windows release builds have no console, so
+/// errors written there were never seen (the app just didn't open).
+fn report(msg: &str) {
+    eprintln!("{msg}");
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (text, title) = (wide(msg), wide(ui::APP_NAME));
+        // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            )
+        };
+    }
+}
+
+/// Which renderer to use. Windows: wgpu (DirectX 12 / Vulkan) when the PC
+/// has a graphics adapter for it, else OpenGL; `AE30_RENDERER=glow|wgpu`
+/// overrides. Elsewhere wgpu.
+#[cfg(windows)]
+fn renderer() -> eframe::Renderer {
+    use eframe::egui_wgpu::wgpu;
+    match std::env::var("AE30_RENDERER").as_deref() {
+        Ok("glow") => return eframe::Renderer::Glow,
+        Ok("wgpu") => return eframe::Renderer::Wgpu,
+        _ => {}
+    }
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapters = pollster::block_on(
+        instance.enumerate_adapters(wgpu::Backends::DX12 | wgpu::Backends::VULKAN),
+    );
+    let usable = adapters
+        .iter()
+        .any(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
+    if usable {
+        eframe::Renderer::Wgpu
+    } else {
+        eframe::Renderer::Glow
+    }
+}
+
+#[cfg(not(windows))]
+fn renderer() -> eframe::Renderer {
+    eframe::Renderer::Wgpu
+}
+
 fn gui() -> ExitCode {
+    // A crash would otherwise close the app without a word on Windows.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info);
+        report(&format!(
+            "{} stopped because of an error:\n\n{info}",
+            ui::APP_NAME
+        ));
+    }));
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(ui::APP_NAME)
         .with_app_id("ae30-patch-editor")
@@ -78,6 +139,7 @@ fn gui() -> ExitCode {
         ui::APP_NAME,
         eframe::NativeOptions {
             viewport,
+            renderer: renderer(),
             ..Default::default()
         },
         Box::new(|cc| {
@@ -92,7 +154,7 @@ fn gui() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e}");
+            report(&format!("{} couldn't start:\n\n{e}", ui::APP_NAME));
             ExitCode::FAILURE
         }
     }

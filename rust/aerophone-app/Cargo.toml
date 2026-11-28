@@ -20,7 +20,14 @@ path = "src/main.rs"
 muda = "0.21.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# OpenGL as a fallback for PCs without usable DirectX 12/Vulkan graphics.
+eframe = { version = "0.37.0", features = ["glow"] }
+pollster = "1.0.3"
 
 [build-dependencies]
 embed-resource = "3.0.12"
