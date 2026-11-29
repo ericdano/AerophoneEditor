@@ -1402,6 +1402,17 @@ impl App {
                 // (msb, lsb, pc, name, category)
                 let items: Vec<(u8, u8, u8, String, String)> = if key == "U" {
                     match &self.ed.user_tones {
+                        // Names not readable on this link: every slot by number.
+                        Some(names) if self.ed.tone_names_unknown => {
+                            ui.label(
+                                RichText::new("Tone names can't be read over Bluetooth on Windows; connect by USB to see them.")
+                                    .small()
+                                    .color(pal.weak),
+                            );
+                            (0..names.len())
+                                .map(|i| (71, 8 + (i / 128) as u8, (i % 128) as u8, format!("User Tone {:03}", i + 1), String::new()))
+                                .collect()
+                        }
                         Some(names) => names
                             .iter()
                             .enumerate()
@@ -1993,23 +2004,37 @@ impl App {
                     });
                 }
                 Some(names) => {
+                    let unknown = self.ed.tone_names_unknown;
                     egui::ScrollArea::vertical()
                         .max_height(300.0)
                         .auto_shrink([false, false])
                         .show_rows(ui, 22.0, names.len(), |ui, range| {
                             for i in range {
                                 let n = &names[i];
-                                let empty = n.is_empty() || n == "INIT TONE";
+                                let empty = !unknown && (n.is_empty() || n == "INIT TONE");
                                 let label = format!("{:03}", i + 1);
-                                if lib_row(ui, &label, if empty { "(empty)" } else { n }, st.slot == i as u16, empty)
-                                    .clicked()
-                                {
+                                let shown = if unknown {
+                                    "(name unknown)"
+                                } else if empty {
+                                    "(empty)"
+                                } else {
+                                    n
+                                };
+                                if lib_row(ui, &label, shown, st.slot == i as u16, empty).clicked() {
                                     st.slot = i as u16;
                                 }
                             }
                         });
                     let n = &names[usize::from(st.slot)];
-                    if !(n.is_empty() || n == "INIT TONE") {
+                    if unknown {
+                        ui.label(
+                            RichText::new(
+                                "Tone names can't be read over Bluetooth on Windows, so this can't tell \
+                                 whether the slot is in use. Check it on the instrument, or connect by USB.",
+                            )
+                            .color(pal.amber),
+                        );
+                    } else if !(n.is_empty() || n == "INIT TONE") {
                         ui.label(RichText::new(format!("This replaces \"{n}\".")).color(pal.amber));
                     }
                 }

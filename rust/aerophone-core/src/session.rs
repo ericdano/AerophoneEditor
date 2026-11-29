@@ -41,6 +41,15 @@ const STREAM_GAP: Duration = Duration::from_millis(1500);
 const LIST_FIRST: Duration = Duration::from_secs(5);
 const LIST_GAP: Duration = Duration::from_millis(700);
 const READ_RETRIES: u8 = 2;
+/// Serial mode: rest after a name list the unit streamed in one burst.
+const LIST_REST: Duration = Duration::from_secs(2);
+/// The name at the start of a stored scene.
+const NAME_LEN: u32 = 16;
+/// Serial mode: largest read the editor asks for (see
+/// `Image::missing_reads_within`). Bluetooth MIDI on Windows stopped
+/// receiving for good twice in the middle of a run of 172-byte replies
+/// (158-byte tone blocks); smaller pieces mean smaller replies.
+pub const SERIAL_READ: u32 = 64;
 
 /// A scene in a name list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +118,8 @@ struct Running {
     last_data: Option<Instant>,
     received: usize,
     retries: u8,
+    /// Serial mode: the next block of a batch to ask for.
+    next: usize,
     scenes: Vec<SceneName>,
     tones: Vec<String>,
 }
@@ -134,6 +145,12 @@ pub struct Session {
     /// Gap between outgoing messages as a percentage of [`pace`] (100 =
     /// Roland's own timing); higher is gentler on slow links.
     pub gap_percent: u32,
+    /// One request at a time, for links that lose replies arriving
+    /// quickly (Bluetooth MIDI on Windows stops receiving altogether): a
+    /// batch asks for each block once the previous one arrived, and user
+    /// scene names are read one scene at a time instead of the unit
+    /// streaming a whole bank.
+    pub serial: bool,
 }
 
 impl Default for Session {
@@ -159,6 +176,7 @@ impl Session {
             sent_count: 0,
             received_count: 0,
             gap_percent: 100,
+            serial: false,
         }
     }
 
@@ -325,7 +343,14 @@ impl Session {
         let bytes = if let Some(o) = self.out.pop_front() {
             o.bytes
         } else if self.running.is_none() {
-            let job = self.jobs.pop_front()?;
+            // Reads go before name lists, so a scene change (or a tone the
+            // user opens) isn't stuck behind 600 names on a slow link.
+            let i = self
+                .jobs
+                .iter()
+                .position(|j| !matches!(j, Job::SceneList { .. } | Job::ToneList))
+                .unwrap_or(0);
+            let job = self.jobs.remove(i)?;
             let bytes = self.request_bytes(&job);
             let sent = self.queue_batch_rest(&job, now);
             self.running = Some(Running {
@@ -334,6 +359,7 @@ impl Session {
                 last_data: None,
                 received: 0,
                 retries: 0,
+                next: 1,
                 scenes: Vec::new(),
                 tones: vec![String::new(); USER_TONES as usize],
             });
@@ -365,6 +391,9 @@ impl Session {
             Job::Identify => sysex::IDENTITY_REQUEST.to_vec(),
             Job::Read { addr, size, .. } => sysex::rq1(d, *addr, *size),
             Job::Batch { blocks, .. } => sysex::rq1(d, blocks[0].0, blocks[0].1),
+            Job::SceneList { user: true, bank } if self.serial => {
+                sysex::rq1(d, name_addr(*bank, 0), NAME_LEN)
+            }
             Job::SceneList { user, bank } => sysex::dt1(
                 d,
                 cmd::SCENE_LIST,
@@ -396,6 +425,10 @@ impl Session {
         let Job::Batch { blocks, .. } = job else {
             return now;
         };
+        if self.serial {
+            // Each further block is asked for once the one before arrived.
+            return now;
+        }
         let mut t = now;
         for &(a, n) in &blocks[1..] {
             let bytes = sysex::rq1(self.device, a, n);
@@ -450,6 +483,7 @@ impl Session {
             Job::Batch { tag, blocks } => {
                 if r.received == 0 && r.retries < READ_RETRIES {
                     r.retries += 1;
+                    r.next = 1;
                     let first = self.request_bytes(&r.job);
                     let job = r.job.clone();
                     r.sent = self.queue_batch_rest(&job, now);
@@ -467,15 +501,43 @@ impl Session {
                     complete: false,
                 });
             }
-            Job::SceneList { user, bank } => self.events.push(Event::SceneNames {
-                user: *user,
-                bank: *bank,
-                scenes: std::mem::take(&mut r.scenes),
-            }),
-            Job::ToneList => self
-                .events
-                .push(Event::UserToneNames(std::mem::take(&mut r.tones))),
+            // Serial name reads: ask again for a name that didn't come.
+            &Job::SceneList { user: true, bank }
+                if self.serial && r.scenes.len() < 50 && r.retries < READ_RETRIES =>
+            {
+                r.retries += 1;
+                r.sent = now;
+                r.last_data = None;
+                let pc = r.scenes.len() as u8;
+                let bytes = sysex::rq1(self.device, name_addr(bank, pc), NAME_LEN);
+                self.out.push_front(Outgoing { bytes, key: None });
+                self.running = Some(r);
+            }
+            Job::SceneList { user, bank } => {
+                if self.serial && !*user {
+                    self.rest(now);
+                }
+                self.events.push(Event::SceneNames {
+                    user: *user,
+                    bank: *bank,
+                    scenes: std::mem::take(&mut r.scenes),
+                })
+            }
+            Job::ToneList => {
+                if self.serial {
+                    self.rest(now);
+                }
+                self.events
+                    .push(Event::UserToneNames(std::mem::take(&mut r.tones)))
+            }
         }
+    }
+
+    /// Serial mode: after a list the unit streamed, send nothing for a
+    /// while, so the link can recover before the next burst.
+    fn rest(&mut self, now: Instant) {
+        let until = now + LIST_REST;
+        self.busy_until = Some(self.busy_until.map_or(until, |t| t.max(until)));
     }
 
     /// Hand in a message received from the instrument.
@@ -495,6 +557,11 @@ impl Session {
             self.list_entry(set.addr, &set.data, now);
             return;
         }
+        if self.name_read(set.addr, &set.data, now) {
+            return;
+        }
+        let serial = self.serial;
+        let device = self.device;
         if let Some(r) = &mut self.running {
             if let Job::Batch { tag, blocks } = &r.job {
                 let s0 = set.addr.0;
@@ -507,6 +574,16 @@ impl Session {
                     r.received += got as usize;
                     r.last_data = Some(now);
                     let expect: usize = blocks.iter().map(|&(_, n)| n as usize).sum();
+                    // Serial: ask for the next block once those before it are in.
+                    let asked: usize = blocks[..r.next].iter().map(|&(_, n)| n as usize).sum();
+                    if serial && r.next < blocks.len() && r.received >= asked {
+                        let (a, n) = blocks[r.next];
+                        r.next += 1;
+                        self.out.push_back(Outgoing {
+                            bytes: sysex::rq1(device, a, n),
+                            key: None,
+                        });
+                    }
                     if r.received >= expect {
                         let (tag, addr, received) = (*tag, blocks[0].0, r.received);
                         self.running = None;
@@ -562,6 +639,41 @@ impl Session {
         });
     }
 
+    /// Serial mode: a user scene name read for the running list. Returns
+    /// whether `at`/`d` was one; asks for the next name or finishes the list.
+    fn name_read(&mut self, at: Addr, d: &[u8], now: Instant) -> bool {
+        if !self.serial {
+            return false;
+        }
+        let Some(r) = &mut self.running else {
+            return false;
+        };
+        let Job::SceneList { user: true, bank } = r.job else {
+            return false;
+        };
+        let pc = r.scenes.len() as u8;
+        if at != name_addr(bank, pc) || d.len() < NAME_LEN as usize {
+            return false;
+        }
+        r.last_data = Some(now);
+        r.received += d.len();
+        r.retries = 0;
+        r.scenes.push(SceneName {
+            msb: 85,
+            lsb: bank,
+            pc,
+            name: ascii(&d[..NAME_LEN as usize]),
+        });
+        if r.scenes.len() < 50 {
+            let bytes = sysex::rq1(self.device, name_addr(bank, pc + 1), NAME_LEN);
+            self.out.push_back(Outgoing { bytes, key: None });
+        } else {
+            r.last_data = Some(now - LIST_GAP);
+            self.check_timeouts(now);
+        }
+        true
+    }
+
     fn list_entry(&mut self, at: Addr, d: &[u8], now: Instant) {
         let Some(r) = &mut self.running else { return };
         r.last_data = Some(now);
@@ -610,6 +722,11 @@ impl Session {
             self.check_timeouts(now);
         }
     }
+}
+
+/// Where user scene `pc` of `bank` (U01-U12) keeps its name.
+fn name_addr(bank: u8, pc: u8) -> Addr {
+    Area::UserScene(u16::from(bank) * 50 + u16::from(pc)).base()
 }
 
 /// A slot number as the four bytes the write commands take: `0, n>>8, n>>4, n` (nibbles).

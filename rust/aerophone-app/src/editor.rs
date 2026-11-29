@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use aerophone_core::image::{name_bytes, Area, Image};
 use aerophone_core::params::{data, Param};
 use aerophone_core::scene::SceneRef;
-use aerophone_core::session::{Event, SceneName, Session};
+use aerophone_core::session::{Event, SceneName, Session, SERIAL_READ, USER_TONES};
 use aerophone_core::sysex::{Addr, Identity, Model};
 use aerophone_core::syx;
 
@@ -290,6 +290,10 @@ pub struct Editor {
     pub preset_names: Vec<SceneName>,
     /// User tone names, 512 slots, once listed.
     pub user_tones: Option<Vec<String>>,
+    /// The user tone names can't be read on this link (the unit sends the
+    /// whole list in one burst; see [`Editor::serial_link`]): `user_tones`
+    /// then holds empty names, and an empty name doesn't mean an unused slot.
+    pub tone_names_unknown: bool,
     pub undo: Vec<Edit>,
     pub redo: Vec<Edit>,
     /// The Temporary Scene has changes not saved to a user scene.
@@ -315,6 +319,9 @@ pub struct Editor {
     tone_reload: [Option<Instant>; 4],
     current: Option<SceneRef>,
     loading_names: bool,
+    /// Serial links: read the scene names once the scene (and so its tone
+    /// reads) has loaded.
+    names_after_scene: bool,
 }
 
 impl Default for Editor {
@@ -337,6 +344,7 @@ impl Editor {
             user_names: vec![String::new(); 600],
             preset_names: load_preset_cache(),
             user_tones: None,
+            tone_names_unknown: false,
             undo: Vec::new(),
             redo: Vec::new(),
             dirty: false,
@@ -356,6 +364,7 @@ impl Editor {
             tone_reload: [None; 4],
             current: None,
             loading_names: false,
+            names_after_scene: false,
         }
     }
 
@@ -367,16 +376,26 @@ impl Editor {
             Some(p) => vec![p],
             None => midi::DEFAULT_PORT_HINTS.to_vec(),
         };
-        match Link::open(&hints, waker) {
+        #[cfg(windows)]
+        let opened = Link::open_within(&hints, waker, Duration::from_secs(5));
+        #[cfg(not(windows))]
+        let opened = Link::open(&hints, waker);
+        match opened {
             Ok(link) => {
+                if serial_link(&link.in_label) {
+                    self.session.serial = true;
+                    self.session.gap_percent = 300;
+                }
                 // Developer aid: `AE30_PACE=200` doubles the gap between
                 // messages (for testing slow links).
                 if let Some(p) = std::env::var("AE30_PACE").ok().and_then(|v| v.parse().ok()) {
                     self.session.gap_percent = p;
                 }
                 log(format_args!(
-                    "connect {} (pace {}%)",
-                    link.in_label, self.session.gap_percent
+                    "connect {} (pace {}%{})",
+                    link.in_label,
+                    self.session.gap_percent,
+                    if self.session.serial { ", serial" } else { "" }
                 ));
                 self.link = Some(link);
                 self.conn = Conn::Connecting;
@@ -419,6 +438,7 @@ impl Editor {
 
     pub fn disconnect(&mut self) {
         self.port_misses = 0;
+        self.names_after_scene = false;
         if let Some(p) = self.saved_playlist.take() {
             self.playlist = p;
         }
@@ -427,6 +447,11 @@ impl Editor {
             self.preset_names = p;
             self.user_names.iter_mut().for_each(String::clear);
             self.user_tones = None;
+        }
+        if self.tone_names_unknown {
+            // Placeholder names; a better link may read the real ones.
+            self.user_tones = None;
+            self.tone_names_unknown = false;
         }
         self.link = None;
         self.session = Session::default();
@@ -621,6 +646,15 @@ impl Editor {
                 );
             }
             Event::Data { addr, data } => self.data(addr, &data, now),
+            // Serial links (Bluetooth MIDI on Windows) can stop receiving for
+            // good while the port stays listed: reconnect instead of carrying
+            // on without answers.
+            Event::ReadDone { received: 0, .. } if self.session.serial => self.lost(),
+            Event::SceneNames {
+                user: true,
+                ref scenes,
+                ..
+            } if self.session.serial && scenes.is_empty() => self.lost(),
             Event::ReadDone { tag, .. } => {
                 if !self.done(tag) {
                     return;
@@ -718,15 +752,21 @@ impl Editor {
         // Over Bluetooth, ask block by block: a streamed area comes back as
         // one fast burst, which can make an AE-20 drop its Bluetooth link.
         // Paced requests also pace the replies.
-        let gentle = self
-            .link
-            .as_ref()
-            .is_some_and(|l| l.in_label.contains("Bluetooth"));
+        let serial = self.session.serial;
+        let gentle = serial
+            || self
+                .link
+                .as_ref()
+                .is_some_and(|l| l.in_label.contains("Bluetooth"));
         let img = self.image_mut(tag);
         img.invalidate();
         let area = img.area;
         if gentle {
-            let blocks = img.missing_reads();
+            let blocks = if serial {
+                img.missing_reads_within(SERIAL_READ)
+            } else {
+                img.missing_reads()
+            };
             self.session.read_blocks(tag, blocks);
         } else {
             self.session.read_area(tag, area);
@@ -736,7 +776,13 @@ impl Editor {
 
     /// After a streamed read: fetch any blocks that didn't arrive.
     fn finish_image(&mut self, tag: u64) {
-        let reads = self.image_mut(tag).missing_reads();
+        let serial = self.session.serial;
+        let img = self.image_mut(tag);
+        let reads = if serial {
+            img.missing_reads_within(SERIAL_READ)
+        } else {
+            img.missing_reads()
+        };
         if !reads.is_empty() && !self.pending.contains_key(&(tag | 1 << 32)) {
             self.pending.insert(tag | 1 << 32, 1);
             self.pending.insert(tag, reads.len());
@@ -757,6 +803,9 @@ impl Editor {
                 for p in 1..=4 {
                     self.load_tone(p);
                 }
+                if std::mem::take(&mut self.names_after_scene) {
+                    self.load_names();
+                }
                 self.playlist_loaded();
             }
             _ => {}
@@ -767,7 +816,13 @@ impl Editor {
         self.stream(TAG_SETUP);
         self.load_scene();
         self.stream(TAG_SYSTEM);
-        self.load_names();
+        if self.session.serial {
+            // Reading 600 names one by one takes about half a minute: get
+            // the scene's tones first (`finish_image` starts the names).
+            self.names_after_scene = true;
+        } else {
+            self.load_names();
+        }
     }
 
     pub fn load_scene(&mut self) {
@@ -781,13 +836,32 @@ impl Editor {
 
     /// Read a part's temporary tone, if it is a ZEN-Core tone (the only
     /// kind whose insides are editable).
+    ///
+    /// Serial links (Bluetooth MIDI on Windows) take about 3 s per tone, so
+    /// there the tone is only forgotten here and read when the Tone page
+    /// shows it ([`Editor::want_tone`]); a scene change then waits for the
+    /// scene alone.
     pub fn load_tone(&mut self, part: u8) {
         let tag = TAG_TONE + u64::from(part);
-        if self.tone_editable(part) {
+        if self.tone_editable(part) && !self.session.serial {
             self.stream(tag);
         } else {
             self.tones[usize::from(part - 1)].invalidate();
             self.pending.remove(&tag);
+            self.session.cancel_reads(|t| t != tag);
+        }
+    }
+
+    /// The Tone page shows `part`: read its tone if it isn't loaded or
+    /// being read (serial links load tones only on demand).
+    pub fn want_tone(&mut self, part: u8) {
+        let tag = TAG_TONE + u64::from(part);
+        if self.is_online()
+            && self.tone_editable(part)
+            && !self.tones[usize::from(part - 1)].is_loaded()
+            && !self.pending.get(&tag).is_some_and(|&n| n > 0)
+        {
+            self.stream(tag);
         }
     }
 
@@ -804,7 +878,26 @@ impl Editor {
     }
 
     pub fn load_user_tones(&mut self) {
+        if self.session.serial {
+            // The unit sends all 512 names in one burst, which stops a
+            // serial link from receiving; go by slot number instead.
+            self.user_tones = Some(vec![String::new(); usize::from(USER_TONES)]);
+            self.tone_names_unknown = true;
+            return;
+        }
         self.session.list_user_tones();
+    }
+
+    /// The instrument stopped answering on a serial link: let go of it so
+    /// the app looks for it again.
+    fn lost(&mut self) {
+        log(format_args!("no answer: link lost"));
+        self.disconnect();
+        self.conn = Conn::Failed(
+            "The Aerophone stopped answering over Bluetooth. Reconnecting… (if this keeps \
+             happening, switch it off and on, or connect it by USB)"
+                .into(),
+        );
     }
 
     // ---- reading values ----------------------------------------------------
@@ -1409,6 +1502,18 @@ fn cache_path() -> Option<std::path::PathBuf> {
 fn ae30_only(label: &str) -> bool {
     let l = label.to_lowercase();
     l.contains("motion") || l.contains("thumb") || l.ends_with("select pad")
+}
+
+/// Whether the port `label` needs [`Session::serial`]: Bluetooth MIDI on
+/// Windows stops receiving altogether when replies arrive quickly (verified
+/// with an AE-20, 2026-11-28; port "AE-20 (Bluetooth MIDI IN)").
+/// `AE30_SERIAL=1|0` forces it on or off.
+pub fn serial_link(label: &str) -> bool {
+    match std::env::var("AE30_SERIAL").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => cfg!(windows) && label.contains("Bluetooth"),
+    }
 }
 
 /// Developer aid: `AE30_LOG=1` prints connection steps with the seconds

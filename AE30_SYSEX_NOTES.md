@@ -309,6 +309,16 @@ the write command. The companion app avoids this and uses `0F 00 10 01`; safest 
 - **DIN MIDI** and **Bluetooth LE MIDI** also carry SysEx; USB is simplest.
 - Close Roland's phone app / turn off Bluetooth on the unit while testing so two editors don't fight.
 - Device name as seen by the OS varies: "AE-30", "Aerophone Pro", "2- AE-30", "MIDIIN2 (AE-30)".
+- **Reads inside a block** (AE-20, 2026-11-28): in the temporary scene/tones, System and Setup an RQ1
+  may start and end anywhere in a block, but the reply holds only the **whole parameters** inside the
+  range (Scene Reverb `01 00 72 00`: a 4-byte parameter at `3F`, so `72 00`+`40` answers `00–3E` and
+  `72 40`+`13` answers from `43`). Cut such reads where a parameter starts. Stored scenes ignore reads
+  that start inside a block; a stored scene's first 16 bytes (`40 xx 00 00`, size `10`) give its name.
+- **Bluetooth MIDI on Windows** (WinRT / Windows MIDI Services, AE-20, 2026-11-28): reception stops
+  for good (port stays listed, reopening hangs; switching the unit off and on brings it back) when
+  replies come quickly (pipelined RQ1s, the unit's name-list bursts, a streamed area) and also, more
+  rarely, during runs of large (172-byte) replies. One request at a time, at most ~64-byte pieces,
+  names read scene by scene: thousands of messages without a loss. Round trip ~43 ms per request.
 
 ---
 

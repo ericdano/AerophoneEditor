@@ -284,6 +284,148 @@ fn batch_reads_go_out_back_to_back_and_complete() {
 }
 
 #[test]
+fn serial_batch_asks_for_one_block_at_a_time() {
+    let t0 = Instant::now();
+    let mut s = Session::new(0x10);
+    s.serial = true;
+    let reads = Image::new(Area::UserScene(4)).missing_reads();
+    s.read_blocks(9, reads.clone());
+    let mut t = t0;
+    for (i, &(a, n)) in reads.iter().enumerate() {
+        // However long we wait, only this block's request goes out.
+        let mut sent = Vec::new();
+        for _ in 0..20 {
+            t += Duration::from_millis(50);
+            sent.extend(drain(&mut s, t));
+        }
+        assert_eq!(sent, [sysex::rq1(0x10, a, n)], "block {i}");
+        s.receive(&sysex::dt1(0x10, a, &vec![1; n as usize]), t);
+        let done = s
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, Event::ReadDone { complete: true, .. }));
+        assert_eq!(done, i == reads.len() - 1);
+    }
+    assert!(s.is_idle());
+}
+
+#[test]
+fn reads_within_a_limit_cut_where_parameters_start() {
+    for area in [Area::TempScene, Area::TempTone(1), Area::System] {
+        let img = Image::new(area);
+        let reads = img.missing_reads_within(64);
+        for b in &img.blocks {
+            let size = b.data.len() as u32;
+            let starts: Vec<u32> = b.table.params.iter().map(|p| p.off).collect();
+            let pieces: Vec<(u32, u32)> = reads
+                .iter()
+                .filter_map(|&(a, n)| a.since(b.addr).filter(|&o| o < size).map(|o| (o, n)))
+                .collect();
+            // Contiguous, covering the block, each starting where a parameter does.
+            let mut at = 0;
+            for &(o, n) in &pieces {
+                assert_eq!(o, at, "{} gap", b.name());
+                assert!(o == 0 || starts.contains(&o), "{} cut at {o:#x}", b.name());
+                at += n;
+            }
+            assert_eq!(at, size, "{}", b.name());
+        }
+    }
+    // Scene Reverb: a 4-byte parameter at 3F, so no cut at 40.
+    let img = Image::new(Area::TempScene);
+    let rev = img.block("Perf_rev").unwrap().addr;
+    let cuts: Vec<u32> = img
+        .missing_reads_within(64)
+        .iter()
+        .filter_map(|&(a, _)| a.since(rev).filter(|&o| o < 0x53))
+        .collect();
+    assert_eq!(cuts, [0, 0x3F]);
+}
+#[test]
+fn serial_scene_names_are_read_scene_by_scene() {
+    let mut t = Instant::now();
+    let mut s = Session::new(0x10);
+    s.serial = true;
+    s.list_scenes(true, 2);
+    for pc in 0..50u16 {
+        t += Duration::from_millis(100);
+        let sent = drain(&mut s, t);
+        let at = Area::UserScene(100 + pc).base();
+        assert_eq!(sent, [sysex::rq1(0x10, at, 16)], "scene {pc}");
+        assert!(s.take_events().is_empty());
+        s.receive(
+            &sysex::dt1(0x10, at, &name_bytes(&format!("Scene {pc}"))),
+            t,
+        );
+    }
+    let ev = s.take_events();
+    let Event::SceneNames { user, bank, scenes } = &ev[0] else {
+        panic!("{ev:?}")
+    };
+    assert!(*user);
+    assert_eq!(*bank, 2);
+    assert_eq!(scenes.len(), 50);
+    assert_eq!((scenes[7].lsb, scenes[7].pc), (2, 7));
+    assert_eq!(scenes[49].name, "Scene 49");
+    assert!(s.is_idle());
+}
+
+#[test]
+fn serial_scene_name_is_asked_again_when_lost() {
+    let t0 = Instant::now();
+    let mut s = Session::new(0x10);
+    s.serial = true;
+    s.list_scenes(true, 0);
+    let first = sysex::rq1(0x10, Area::UserScene(0).base(), 16);
+    assert_eq!(drain(&mut s, t0), [first]);
+    s.receive(
+        &sysex::dt1(0x10, Area::UserScene(0).base(), &name_bytes("A")),
+        t0,
+    );
+    let second = sysex::rq1(0x10, Area::UserScene(1).base(), 16);
+    assert_eq!(
+        drain(&mut s, t0 + Duration::from_millis(100)),
+        std::slice::from_ref(&second)
+    );
+    // Its reply never comes: asked again rather than ending the list.
+    let t1 = t0 + Duration::from_secs(1);
+    assert_eq!(drain(&mut s, t1), [second]);
+    assert!(s.take_events().is_empty());
+    // Still nothing after the retries: the list ends short.
+    let t2 = t1 + Duration::from_secs(6);
+    drain(&mut s, t2);
+    drain(&mut s, t2 + Duration::from_secs(6));
+    let ev = s.take_events();
+    assert!(matches!(&ev[0], Event::SceneNames { scenes, .. } if scenes.len() == 1));
+}
+
+#[test]
+fn reads_go_before_name_lists() {
+    let t0 = Instant::now();
+    let mut s = Session::new(0x10);
+    s.list_scenes(true, 0);
+    s.list_scenes(true, 1);
+    s.read(7, addr(1, 0, 0, 0), 0x5A);
+    let first = drain(&mut s, t0);
+    assert_eq!(first, [sysex::rq1(0x10, addr(1, 0, 0, 0), 0x5A)]);
+}
+
+#[test]
+fn serial_mode_rests_after_a_streamed_list() {
+    let t0 = Instant::now();
+    let mut s = Session::new(0x10);
+    s.serial = true;
+    s.list_scenes(false, 0);
+    s.list_scenes(false, 1);
+    assert_eq!(drain(&mut s, t0).len(), 1);
+    let mut end = vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    end.extend([b' '; 16]);
+    s.receive(&sysex::dt1(0x10, cmd::SCENE_LIST_ENTRY, &end), t0);
+    assert!(drain(&mut s, t0 + Duration::from_secs(1)).is_empty());
+    assert_eq!(drain(&mut s, t0 + Duration::from_secs(3)).len(), 1);
+}
+
+#[test]
 fn abort_drops_unsent_requests() {
     let t0 = Instant::now();
     let mut s = Session::new(0x10);

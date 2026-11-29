@@ -1051,6 +1051,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
     }
     let t = Target::Tone(part);
     if !ed.image(t).is_loaded() {
+        ed.want_tone(part);
         return not_loaded(ui, ed);
     }
     // Header: name, save (buttons wrap below in narrow windows). Measured

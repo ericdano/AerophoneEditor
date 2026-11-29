@@ -210,6 +210,37 @@ impl Image {
         out
     }
 
+    /// Like [`Image::missing_reads`], but in pieces of at most `limit` bytes
+    /// where possible, cut where a parameter starts: a read that starts or
+    /// ends inside a parameter gets only the whole parameters within it.
+    /// Only for the temporary areas, System and Setup; stored scenes ignore
+    /// reads that start inside a block. A parameter longer than `limit`
+    /// stays whole.
+    pub fn missing_reads_within(&self, limit: u32) -> Vec<(Addr, u32)> {
+        let mut out = Vec::new();
+        for b in self.blocks.iter().filter(|b| !b.is_loaded()) {
+            let size = b.data.len() as u32;
+            let mut starts: Vec<u32> = b.table.params.iter().map(|p| p.off).collect();
+            starts.retain(|&s| s > 0 && s < size);
+            starts.sort_unstable();
+            starts.dedup();
+            let mut cuts = vec![0];
+            let mut prev = 0;
+            for s in starts.into_iter().chain([size]) {
+                let last = *cuts.last().unwrap();
+                if s - last > limit && prev > last {
+                    cuts.push(prev);
+                }
+                prev = s;
+            }
+            cuts.push(size);
+            for w in cuts.windows(2) {
+                out.push((Addr(b.addr.0 + w[0]), w[1] - w[0]));
+            }
+        }
+        out
+    }
+
     /// Set a parameter in block `index`; returns the DT1 address and bytes.
     pub fn set(&mut self, index: usize, p: &Param, value: i32) -> (Addr, Vec<u8>) {
         let b = &mut self.blocks[index];

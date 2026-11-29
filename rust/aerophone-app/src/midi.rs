@@ -25,6 +25,27 @@ pub const DEMO_PORT: &str = "Demo AE-30";
 /// Names the AE-30 shows up under, depending on OS and driver.
 pub const DEFAULT_PORT_HINTS: [&str; 3] = ["AE-30", "Aerophone", "AE-20"];
 
+/// Developer aid: `AE30_LOG=midi` also logs every MIDI message sent (`>`)
+/// and received (`<`): length and the first bytes.
+fn trace(dir: char, bytes: &[u8]) {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("AE30_LOG").is_ok_and(|v| v == "midi")) {
+        return;
+    }
+    let head: Vec<String> = bytes.iter().take(14).map(|b| format!("{b:02X}")).collect();
+    let tail = if bytes.len() > 14 {
+        format!(" … {:02X}", bytes[bytes.len() - 1])
+    } else {
+        String::new()
+    };
+    crate::editor::log(format_args!(
+        "{dir} {:4} {}{tail}",
+        bytes.len(),
+        head.join(" ")
+    ));
+}
+
 fn unique_labels(names: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     names
@@ -95,12 +116,60 @@ fn pick<'a>(labels: &'a [String], hints: &[&str]) -> Option<&'a String> {
     })
 }
 
+/// The MIDI Out connection. Windows: messages go out on a writer thread,
+/// because sending on a Bluetooth MIDI link that has stopped answering can
+/// block, and that froze the window (2026-11-28). Elsewhere sent directly.
+struct Output {
+    #[cfg(windows)]
+    tx: Sender<Vec<u8>>,
+    #[cfg(not(windows))]
+    conn: MidiOutputConnection,
+}
+
+impl Output {
+    fn new(conn: MidiOutputConnection) -> Self {
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel::<Vec<u8>>();
+            std::thread::spawn(move || {
+                let mut conn = conn;
+                while let Ok(bytes) = rx.recv() {
+                    if conn.send(&bytes).is_err() {
+                        break;
+                    }
+                }
+                conn.close();
+            });
+            Output { tx }
+        }
+        #[cfg(not(windows))]
+        Output { conn }
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+        #[cfg(windows)]
+        return self
+            .tx
+            .send(bytes.to_vec())
+            .map_err(|_| "MIDI Out stopped working".to_string());
+        #[cfg(not(windows))]
+        self.conn.send(bytes).map_err(|e| e.to_string())
+    }
+
+    /// Close the port. Windows: the writer thread closes it once the
+    /// queue is dropped (after any send still stuck there).
+    fn close(self) {
+        #[cfg(not(windows))]
+        self.conn.close();
+    }
+}
+
 /// A connection to the AE-30 on one In/Out port pair. Received SysEx is
 /// queued; [`Link::pump`] moves it into a [`Session`] and sends whatever the
 /// session has due.
 pub struct Link {
     _input: Option<MidiInputConnection<()>>,
-    output: Option<MidiOutputConnection>,
+    output: Option<Output>,
     /// Demo mode: the simulated AE-30 instead of ports; its replies go
     /// into the same queue as received MIDI.
     sim: Option<(Box<Sim>, Sender<Vec<u8>>)>,
@@ -140,6 +209,7 @@ impl Link {
                 &in_port,
                 "AerophoneEditor In",
                 move |_t, msg, _| {
+                    trace('<', msg);
                     let _ = tx.send(msg.to_vec());
                     if let Some(w) = &waker {
                         w();
@@ -154,11 +224,42 @@ impl Link {
 
         Ok(Link {
             _input: Some(input),
-            output: Some(output),
+            output: Some(Output::new(output)),
             sim: None,
             rx,
             in_label,
             out_label,
+        })
+    }
+
+    /// [`Link::open`] on a worker thread, giving up after `limit`. Windows:
+    /// opening a Bluetooth MIDI port whose link has stopped answering can
+    /// block for minutes (the port stays listed), which froze the window.
+    /// A link that opens too late is dropped, which closes it.
+    #[cfg(windows)]
+    pub fn open_within(
+        hints: &[&str],
+        waker: Option<Waker>,
+        limit: Duration,
+    ) -> Result<Self, String> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static OPENING: AtomicBool = AtomicBool::new(false);
+        if OPENING.swap(true, Ordering::SeqCst) {
+            return Err("still waiting for the MIDI port to open".into());
+        }
+        let hints: Vec<String> = hints.iter().map(|h| h.to_string()).collect();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
+            let link = Link::open(&hints, waker);
+            OPENING.store(false, Ordering::SeqCst);
+            let _ = tx.send(link);
+        });
+        rx.recv_timeout(limit).unwrap_or_else(|_| {
+            Err(format!(
+                "the MIDI port didn't open within {} s",
+                limit.as_secs()
+            ))
         })
     }
 
@@ -187,7 +288,10 @@ impl Link {
             return Ok(());
         }
         match &mut self.output {
-            Some(o) => o.send(bytes).map_err(|e| e.to_string()),
+            Some(o) => {
+                trace('>', bytes);
+                o.send(bytes)
+            }
             None => Ok(()),
         }
     }
@@ -253,6 +357,13 @@ impl Drop for Link {
     /// answered, while a fresh process could talk to it).
     fn drop(&mut self) {
         if let Some(input) = self._input.take() {
+            // Windows: closing may wait on a dead Bluetooth link; don't
+            // hold up the window for it.
+            #[cfg(windows)]
+            std::thread::spawn(move || {
+                input.close();
+            });
+            #[cfg(not(windows))]
             input.close();
         }
         if let Some(output) = self.output.take() {
