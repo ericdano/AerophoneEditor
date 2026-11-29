@@ -85,8 +85,35 @@ fn report(msg: &str) {
     }
 }
 
-/// Which renderer to use. Windows: wgpu (DirectX 12 / Vulkan) when the PC
-/// has a graphics adapter for it, else OpenGL; `AE30_RENDERER=glow|wgpu`
+/// The wgpu backends to use. Windows: DirectX 12 only. wgpu prefers Vulkan
+/// when both exist, and Vulkan crashed the app outright (access violation,
+/// no panic) on an Intel UHD Graphics PC with a 2021 driver where DX12 runs
+/// fine (2026-11-28). `WGPU_BACKEND=vulkan|dx12|…` overrides.
+#[cfg(windows)]
+fn wgpu_backends() -> eframe::egui_wgpu::wgpu::Backends {
+    use eframe::egui_wgpu::wgpu;
+    wgpu::Backends::from_env().unwrap_or(wgpu::Backends::DX12)
+}
+
+/// eframe's wgpu settings with [`wgpu_backends`].
+#[cfg(windows)]
+fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    let mut create = WgpuSetupCreateNew::without_display_handle();
+    create.instance_descriptor.backends = wgpu_backends();
+    WgpuConfiguration {
+        wgpu_setup: WgpuSetup::CreateNew(create),
+        ..Default::default()
+    }
+}
+
+#[cfg(not(windows))]
+fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    Default::default()
+}
+
+/// Which renderer to use. Windows: wgpu (DirectX 12) when the PC has a
+/// graphics adapter for it, else OpenGL; `AE30_RENDERER=glow|wgpu`
 /// overrides. Elsewhere wgpu.
 #[cfg(windows)]
 fn renderer() -> eframe::Renderer {
@@ -98,9 +125,7 @@ fn renderer() -> eframe::Renderer {
     }
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapters = pollster::block_on(
-        instance.enumerate_adapters(wgpu::Backends::DX12 | wgpu::Backends::VULKAN),
-    );
+    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu_backends()));
     let usable = adapters
         .iter()
         .any(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
@@ -154,6 +179,7 @@ fn gui() -> ExitCode {
         eframe::NativeOptions {
             viewport,
             renderer: renderer(),
+            wgpu_options: wgpu_options(),
             ..Default::default()
         },
         Box::new(|cc| {

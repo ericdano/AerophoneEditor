@@ -170,6 +170,23 @@ pub fn install(ctx: &egui::Context, look: Look) {
     let mut bold = vec!["Inter-SemiBold".to_string()];
     bold.extend(fallbacks);
     fonts.families.insert(semibold(), bold);
+    // Windows: egui's fonts lack ☰ ☾ and other symbols the buttons use
+    // (they drew as empty boxes); Segoe UI Symbol comes with Windows.
+    #[cfg(windows)]
+    if let Some(dir) = std::env::var_os("WINDIR") {
+        let path = std::path::Path::new(&dir)
+            .join("Fonts")
+            .join("seguisym.ttf");
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts.font_data.insert(
+                "Segoe UI Symbol".into(),
+                Arc::new(FontData::from_owned(bytes)),
+            );
+            for family in fonts.families.values_mut() {
+                family.push("Segoe UI Symbol".into());
+            }
+        }
+    }
     ctx.set_fonts(fonts);
     apply(ctx, look);
 }
