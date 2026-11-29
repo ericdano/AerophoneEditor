@@ -246,6 +246,21 @@ impl Link {
     }
 }
 
+impl Drop for Link {
+    /// Close the ports explicitly. midir's WinRT connections don't close on
+    /// drop; after a USB unplug/replug the unclosed ports kept the reopened
+    /// ones in the same process from passing any MIDI (the unit never
+    /// answered, while a fresh process could talk to it).
+    fn drop(&mut self) {
+        if let Some(input) = self._input.take() {
+            input.close();
+        }
+        if let Some(output) = self.output.take() {
+            output.close();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{pick, unique_labels};
