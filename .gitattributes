@@ -1,0 +1,12 @@
+# LF everywhere, on macOS and Windows alike (Windows Git's core.autocrlf
+# would otherwise check text files out with CRLF).
+* text=auto eol=lf
+
+# Never touch these.
+*.png binary
+*.icns binary
+*.ico binary
+*.ttf binary
+*.syx binary
+*.dmg binary
+*.zip binary
