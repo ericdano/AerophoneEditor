@@ -401,7 +401,10 @@ impl Editor {
                 self.conn = Conn::Connecting;
                 self.session.identify();
             }
-            Err(e) => self.conn = Conn::Failed(e),
+            Err(e) => {
+                log(format_args!("connect failed: {e}"));
+                self.conn = Conn::Failed(e);
+            }
         }
     }
 

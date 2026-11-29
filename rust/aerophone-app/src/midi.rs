@@ -164,6 +164,32 @@ impl Output {
     }
 }
 
+/// The In and Out port labels that best match `hints`, leaving out In ports
+/// in `skip` (and the Out ports named like them).
+fn choose(
+    ins: &[String],
+    outs: &[String],
+    hints: &[&str],
+    skip: &[String],
+) -> Result<(String, String), String> {
+    // "AE-20 (Bluetooth MIDI IN)" / "… OUT": the device part of the name.
+    let device = |l: &str| l.replace(" IN)", ")").replace(" OUT)", ")");
+    let skipped: Vec<String> = skip.iter().map(|l| device(l)).collect();
+    let usable = |l: &&String| !skipped.contains(&device(l));
+    let ins: Vec<String> = ins.iter().filter(usable).cloned().collect();
+    let outs: Vec<String> = outs.iter().filter(usable).cloned().collect();
+    let not_found = |dir: &str, labels: &[String]| {
+        if skip.is_empty() {
+            format!("no MIDI {dir} port matching {hints:?} (available: {labels:?})")
+        } else {
+            format!("still waiting for MIDI port {skip:?} to open")
+        }
+    };
+    let in_label = pick(&ins, hints).ok_or_else(|| not_found("In", &ins))?;
+    let out_label = pick(&outs, hints).ok_or_else(|| not_found("Out", &outs))?;
+    Ok((in_label.clone(), out_label.clone()))
+}
+
 /// A connection to the AE-30 on one In/Out port pair. Received SysEx is
 /// queued; [`Link::pump`] moves it into a [`Session`] and sends whatever the
 /// session has due.
@@ -182,26 +208,32 @@ impl Link {
     /// Open the In and Out ports that best match `hints`. `waker` is called
     /// from the MIDI thread whenever a message arrives (e.g. to repaint).
     pub fn open(hints: &[&str], waker: Option<Waker>) -> Result<Self, String> {
+        let (ins, outs) = list_ports()?;
+        let (in_label, out_label) = choose(&ins, &outs, hints, &[])?;
+        Self::open_labels(in_label, out_label, waker)
+    }
+
+    /// Open the In and Out ports with exactly these labels.
+    fn open_labels(
+        in_label: String,
+        out_label: String,
+        waker: Option<Waker>,
+    ) -> Result<Self, String> {
         let mut input = MidiInput::new(CLIENT).map_err(|e| e.to_string())?;
         // SysEx is filtered by default on some backends.
         input.ignore(Ignore::None);
         let output = MidiOutput::new(CLIENT).map_err(|e| e.to_string())?;
-
-        let ins = input_ports(&input);
-        let outs = output_ports(&output);
-        let in_labels: Vec<String> = ins.iter().map(|(l, _)| l.clone()).collect();
-        let out_labels: Vec<String> = outs.iter().map(|(l, _)| l.clone()).collect();
-        let not_found = |dir: &str, labels: &[String]| {
-            format!("no MIDI {dir} port matching {hints:?} (available: {labels:?})")
-        };
-        let in_label = pick(&in_labels, hints)
-            .ok_or_else(|| not_found("In", &in_labels))?
-            .clone();
-        let out_label = pick(&out_labels, hints)
-            .ok_or_else(|| not_found("Out", &out_labels))?
-            .clone();
-        let in_port = ins.into_iter().find(|(l, _)| *l == in_label).unwrap().1;
-        let out_port = outs.into_iter().find(|(l, _)| *l == out_label).unwrap().1;
+        let gone = |l: &str| format!("MIDI port \"{l}\" is gone");
+        let in_port = input_ports(&input)
+            .into_iter()
+            .find(|(l, _)| *l == in_label)
+            .ok_or_else(|| gone(&in_label))?
+            .1;
+        let out_port = output_ports(&output)
+            .into_iter()
+            .find(|(l, _)| *l == out_label)
+            .ok_or_else(|| gone(&out_label))?
+            .1;
 
         let (tx, rx) = mpsc::channel();
         let input = input
@@ -233,26 +265,29 @@ impl Link {
     }
 
     /// [`Link::open`] on a worker thread, giving up after `limit`. Windows:
-    /// opening a Bluetooth MIDI port whose link has stopped answering can
-    /// block for minutes (the port stays listed), which froze the window.
-    /// A link that opens too late is dropped, which closes it.
+    /// opening a Bluetooth MIDI port whose instrument is off or has stopped
+    /// answering blocks indefinitely (paired instruments' ports stay
+    /// listed), which froze the window. A port still stuck opening is
+    /// skipped, so another instrument can connect meanwhile (an unplugged
+    /// AE-30 never came back while a switched-off AE-20's port hung). A
+    /// link that opens too late is dropped, which closes it.
     #[cfg(windows)]
     pub fn open_within(
         hints: &[&str],
         waker: Option<Waker>,
         limit: Duration,
     ) -> Result<Self, String> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static OPENING: AtomicBool = AtomicBool::new(false);
-        if OPENING.swap(true, Ordering::SeqCst) {
-            return Err("still waiting for the MIDI port to open".into());
-        }
-        let hints: Vec<String> = hints.iter().map(|h| h.to_string()).collect();
+        use std::sync::Mutex;
+        static STUCK: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let stuck = STUCK.lock().unwrap().clone();
+        let (ins, outs) = list_ports()?;
+        let (in_label, out_label) = choose(&ins, &outs, hints, &stuck)?;
+        STUCK.lock().unwrap().push(in_label.clone());
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
-            let link = Link::open(&hints, waker);
-            OPENING.store(false, Ordering::SeqCst);
+            let label = in_label.clone();
+            let link = Link::open_labels(in_label, out_label, waker);
+            STUCK.lock().unwrap().retain(|l| *l != label);
             let _ = tx.send(link);
         });
         rx.recv_timeout(limit).unwrap_or_else(|_| {
@@ -374,7 +409,31 @@ impl Drop for Link {
 
 #[cfg(test)]
 mod tests {
-    use super::{pick, unique_labels};
+    use super::{choose, pick, unique_labels, DEFAULT_PORT_HINTS};
+
+    #[test]
+    fn a_port_stuck_opening_is_skipped() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let ins = s(&["AE-20 (Bluetooth MIDI IN)"]);
+        let outs = s(&["Microsoft GS Wavetable Synth", "AE-20 (Bluetooth MIDI OUT)"]);
+        let bt = (
+            "AE-20 (Bluetooth MIDI IN)".into(),
+            "AE-20 (Bluetooth MIDI OUT)".into(),
+        );
+        assert_eq!(choose(&ins, &outs, &DEFAULT_PORT_HINTS, &[]), Ok(bt));
+        // While it hangs, nothing else: wait, don't open it again.
+        let stuck = s(&["AE-20 (Bluetooth MIDI IN)"]);
+        let e = choose(&ins, &outs, &DEFAULT_PORT_HINTS, &stuck).unwrap_err();
+        assert!(e.contains("still waiting"), "{e}");
+        // The AE-30 comes back over USB: it opens, stuck AE-20 or not.
+        let ins = s(&["AE-20 (Bluetooth MIDI IN)", "AE-30", "MIDIIN2 (AE-30)"]);
+        let outs = s(&["AE-20 (Bluetooth MIDI OUT)", "AE-30", "MIDIOUT2 (AE-30)"]);
+        let usb = ("AE-30".into(), "AE-30".into());
+        assert_eq!(choose(&ins, &outs, &DEFAULT_PORT_HINTS, &stuck), Ok(usb));
+        // Only the AE-20 wanted, and stuck: its Out port is left out too.
+        let e = choose(&ins, &outs, &["AE-20"], &stuck).unwrap_err();
+        assert!(e.contains("still waiting"), "{e}");
+    }
 
     #[test]
     fn duplicate_port_names_get_numbered() {
