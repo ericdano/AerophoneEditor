@@ -132,20 +132,13 @@ impl App {
             Command::About => self.view.about = true,
             Command::SaveScene => self.open_save(),
             Command::Import if self.ed.is_online() => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("SysEx", &["syx"])
-                    .pick_file()
-                {
+                if let Some(path) = super::files::pick_syx() {
                     self.ed.import_scene(&path);
                 }
             }
             Command::Export if loaded => {
                 let name = format!("{}.syx", super::safe_file_name(&self.ed.scene_name()));
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("SysEx", &["syx"])
-                    .set_file_name(name)
-                    .save_file()
-                {
+                if let Some(path) = super::files::save_syx(&name) {
                     self.ed.export_scene(&path);
                 }
             }
@@ -155,10 +148,7 @@ impl App {
             Command::Restore
                 if self.ed.is_online() && self.ed.backup.is_none() && self.ed.restore.is_none() =>
             {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("SysEx", &["syx"])
-                    .pick_file()
-                {
+                if let Some(path) = super::files::pick_syx() {
                     self.open_restore(&path);
                 }
             }

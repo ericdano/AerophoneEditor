@@ -7,6 +7,14 @@ use aerophone_app::{cli, ui};
 use eframe::egui;
 
 fn main() -> ExitCode {
+    // Windows: COM multithreaded for WinRT MIDI (Windows.Devices.Midi, which
+    // also sees Bluetooth instruments). Must come before the window exists.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        // SAFETY: no reserved pointer; a failure leaves COM as it was.
+        unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
+    }
     // Windows release builds have no console of their own; the command-line
     // tools borrow the one they were started from.
     #[cfg(windows)]
@@ -126,6 +134,12 @@ fn gui() -> ExitCode {
         .with_min_inner_size([360.0, 360.0]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(ui::ICON_PNG) {
         viewport = viewport.with_icon(icon);
+    }
+    // Windows: drag and drop makes winit set up COM single-threaded
+    // (OleInitialize), and WinRT MIDI calls then never return on the UI
+    // thread, so the window never appeared. The app takes no dropped files.
+    if cfg!(windows) {
+        viewport = viewport.with_drag_and_drop(false);
     }
     // macOS: one unified toolbar, as in Finder or Logic — the content runs
     // under a transparent title bar and the window buttons sit on the top bar.

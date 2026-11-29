@@ -23,8 +23,12 @@ muda = "0.21.2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Console",
+    "Win32_System_Com",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# WinRT MIDI (Windows.Devices.Midi) instead of WinMM: it also lists
+# Bluetooth MIDI instruments paired in Windows Settings.
+midir = { version = "0.11.2", features = ["winrt"] }
 # OpenGL as a fallback for PCs without usable DirectX 12/Vulkan graphics.
 eframe = { version = "0.37.0", features = ["glow"] }
 pollster = "1.0.3"

@@ -1,6 +1,7 @@
 //! The editor window.
 
 mod commands;
+mod files;
 #[cfg(target_os = "macos")]
 mod native_menu;
 mod pages;
@@ -1690,11 +1691,7 @@ impl App {
         });
         if let Some(want) = choice {
             close = true;
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("SysEx", &["syx"])
-                .set_file_name("AE-30 user scenes.syx")
-                .save_file()
-            {
+            if let Some(path) = files::save_syx("AE-30 user scenes.syx") {
                 self.ed.start_backup(path, want);
             }
         }
