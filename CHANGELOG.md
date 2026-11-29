@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## v1.0.0 — 2026-11-28
+
+Aerophone Editor 1.0: Windows now connects over Bluetooth MIDI as well as USB, and the app fits small windows.
 
 ### Added
 
+- **Bluetooth MIDI on Windows:** pair the AE-30 or AE-20 in Windows Settings ▸ Bluetooth (choose the device named just "AE-30"/"AE-20", not the AUDIO one) and the app finds it. Over Bluetooth on Windows the app asks for one small piece at a time, which Windows needs to keep the link working: the first load takes about a minute on the AE-30, and switching scenes a few seconds. Tested on both instruments.
 - **Compact layout for small windows:** below about 760 × 520 points the window switches to one column. The scene list and setlist open full-window with a Done button, the tabs scroll sideways, the Live tab gets a Previous · current entry · Next bar at the bottom, and the Controllers and Effects lists become menus. Windows can now be made as small as 360 × 360.
 - **Demo mode** starts with a "Demo Gig" setlist, and its scenes use real tones and breath assignments.
 
@@ -13,6 +16,16 @@
 - **Keeps trying after "didn't answer":** if the instrument didn't answer the first time (for example right after Bluetooth pairing), the app used to stop looking. Now it tries again every two seconds.
 - **Connection screen** fits narrow windows.
 - The selected entry on the Controllers tab was unreadable when that controller had no assignments.
+- **Windows: the app didn't open on some PCs** (for example with Intel graphics). It now uses DirectX 12, or OpenGL where that isn't available, and if it can't start it says why in a message box instead of closing silently.
+- **Windows: an instrument switched off or unplugged** no longer stops the app from finding another one, and an unplugged instrument is found again when it's plugged back in.
+- The ☰ and moon symbols show on Windows.
+
+### Installing
+
+- **macOS:** open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- **AE-20/AE-30 over USB:** set the USB Driver to Generic (System menu) and switch the instrument off and on before connecting.
+- Your settings and setlists carry over.
 
 ## v0.7.0 — 2026-11-27
 
