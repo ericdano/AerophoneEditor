@@ -1071,8 +1071,15 @@ impl App {
             } else {
                 "New setlist"
             };
-            let modal = egui::Modal::new(egui::Id::unique("setlist_name")).show(ctx, |ui| {
-                ui.set_width(300.0);
+            let id = egui::Id::unique("setlist_name");
+            let modal = self.typing_modal(ctx, id);
+            // Focus the field once, when the dialog opens: every
+            // request_focus also interrupts text input (an input method's
+            // composition would be cut off every frame).
+            let focus_once = id.with("focused");
+            let first = ctx.data(|d| d.get_temp::<bool>(focus_once).is_none());
+            let modal = modal.show(ctx, |ui| {
+                ui.set_width(300.0_f32.min(ui.available_width()));
                 ui.label(theme::title(title, 16.0));
                 ui.add_space(6.0);
                 let r = ui.add(
@@ -1080,7 +1087,10 @@ impl App {
                         .hint_text("e.g. Friday at Blue Note")
                         .desired_width(f32::INFINITY),
                 );
-                r.request_focus();
+                if first {
+                    r.request_focus();
+                    ui.data_mut(|d| d.insert_temp(focus_once, true));
+                }
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -1095,6 +1105,9 @@ impl App {
             });
             if modal.should_close() && done.is_none() {
                 done = Some(false);
+            }
+            if done.is_some() {
+                ctx.data_mut(|d| d.remove::<bool>(focus_once));
             }
             match (done, which) {
                 (Some(true), Some(l)) => self.ed.setlist_rename(l, &name),
@@ -1405,7 +1418,7 @@ impl App {
                         // Names not readable on this link: every slot by number.
                         Some(names) if self.ed.tone_names_unknown => {
                             ui.label(
-                                RichText::new("Tone names can't be read over Bluetooth on Windows; connect by USB to see them.")
+                                RichText::new("Tone names can't be read over this Bluetooth connection; connect by USB to see them.")
                                     .small()
                                     .color(pal.weak),
                             );
@@ -1905,14 +1918,46 @@ impl App {
     }
 
     fn save_scene_dialog(&mut self, ctx: &egui::Context) {
+        if self.view.save_scene.is_none() {
+            return;
+        }
+        let mut close = false;
+        let mut save = None;
+        let (width, list_height) = dialog_size(ctx);
+        let modal = self.typing_modal(ctx, egui::Id::unique("save_scene"));
+        // Small windows: the buttons go right under the name, where they
+        // stay in view.
+        let buttons_on_top = self.view.compact;
         let Some(st) = &mut self.view.save_scene else {
             return;
         };
-        let mut close = false;
-        let mut save = None;
-        egui::Modal::new(egui::Id::unique("save_scene")).show(ctx, |ui| {
+        modal.show(ctx, |ui| {
             let pal = palette(ui);
-            ui.set_width(420.0);
+            let ed = &self.ed;
+            // The overwrite warning and Save/Cancel.
+            let mut actions = |ui: &mut Ui, st: &SaveScene| {
+                let target = &ed.user_names[usize::from(st.slot)];
+                if !(target.is_empty() || target == "INIT SCENE") {
+                    ui.label(
+                        RichText::new(format!(
+                            "This replaces \"{target}\" on the {}.",
+                            ed.device_name()
+                        ))
+                        .color(pal.amber),
+                    );
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let label = format!("Save to U{:02}-{:02}", st.slot / 50 + 1, st.slot % 50 + 1);
+                    if ui.add(theme::primary(ui, &label)).clicked() {
+                        save = Some((st.slot, st.name.clone()));
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            };
+            ui.set_width(width);
             ui.label(theme::title("Save Scene", 19.0));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -1920,51 +1965,32 @@ impl App {
                 ui.add(
                     egui::TextEdit::singleline(&mut st.name)
                         .char_limit(16)
-                        .desired_width(240.0),
+                        .desired_width(f32::INFINITY),
                 );
             });
+            if buttons_on_top {
+                actions(ui, st);
+            }
             ui.add_space(6.0);
             ui.label(theme::section(ui, "User slot"));
             egui::ScrollArea::vertical()
-                .max_height(300.0)
+                .max_height(list_height)
                 .auto_shrink([false, false])
                 .show_rows(ui, 22.0, 600, |ui, range| {
                     for n in range {
                         let n = n as u16;
-                        let name = &self.ed.user_names[usize::from(n)];
+                        let name = &ed.user_names[usize::from(n)];
                         let empty = name.is_empty() || name == "INIT SCENE";
                         let label = format!("U{:02}-{:02}", n / 50 + 1, n % 50 + 1);
                         let shown = if empty { "(empty)" } else { name.as_str() };
-                        let r = lib_row(ui, &label, shown, st.slot == n, empty);
-                        if r.clicked() {
+                        if lib_row(ui, &label, shown, st.slot == n, empty).clicked() {
                             st.slot = n;
-                        }
-                        if st.slot == n && ui.ctx().input(|i| i.pointer.any_click()) {
-                            // keep selection visible
                         }
                     }
                 });
-            let target = &self.ed.user_names[usize::from(st.slot)];
-            let overwrite = !(target.is_empty() || target == "INIT SCENE");
-            if overwrite {
-                ui.label(
-                    RichText::new(format!(
-                        "This replaces \"{target}\" on the {}.",
-                        self.ed.device_name()
-                    ))
-                    .color(pal.amber),
-                );
+            if !buttons_on_top {
+                actions(ui, st);
             }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let label = format!("Save to U{:02}-{:02}", st.slot / 50 + 1, st.slot % 50 + 1);
-                if ui.add(theme::primary(ui, &label)).clicked() {
-                    save = Some((st.slot, st.name.clone()));
-                }
-                if ui.button("Cancel").clicked() {
-                    close = true;
-                }
-            });
         });
         if let Some((slot, name)) = save {
             self.ed.save_scene(slot, &name);
@@ -1976,14 +2002,33 @@ impl App {
     }
 
     fn save_tone_dialog(&mut self, ctx: &egui::Context) {
+        if self.view.save_tone.is_none() {
+            return;
+        }
+        let mut close = false;
+        let mut save = None;
+        let (width, list_height) = dialog_size(ctx);
+        let modal = self.typing_modal(ctx, egui::Id::unique("save_tone"));
+        // Small windows: the buttons go under the name (see save_scene_dialog).
+        let buttons_on_top = self.view.compact;
         let Some(st) = &mut self.view.save_tone else {
             return;
         };
-        let mut close = false;
-        let mut save = None;
-        egui::Modal::new(egui::Id::unique("save_tone")).show(ctx, |ui| {
+        modal.show(ctx, |ui| {
             let pal = palette(ui);
-            ui.set_width(420.0);
+            let ready = self.ed.user_tones.is_some();
+            let mut buttons = |ui: &mut Ui, st: &SaveTone| {
+                ui.horizontal(|ui| {
+                    let label = format!("Save to User Tone {}", st.slot + 1);
+                    if ui.add_enabled(ready, theme::primary(ui, &label)).clicked() {
+                        save = Some((st.part, st.slot, st.name.clone()));
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            };
+            ui.set_width(width);
             ui.label(theme::title(format!("Save Part {}'s Tone", st.part), 19.0));
             ui.label(
                 RichText::new("The tone goes into a User Tone slot and the part is pointed at it. Save the scene too, to keep that link.")
@@ -1993,8 +2038,12 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label("Name");
-                ui.add(egui::TextEdit::singleline(&mut st.name).char_limit(16).desired_width(240.0));
+                ui.add(egui::TextEdit::singleline(&mut st.name).char_limit(16).desired_width(f32::INFINITY));
             });
+            if buttons_on_top {
+                ui.add_space(6.0);
+                buttons(ui, st);
+            }
             ui.add_space(6.0);
             match &self.ed.user_tones {
                 None => {
@@ -2006,7 +2055,7 @@ impl App {
                 Some(names) => {
                     let unknown = self.ed.tone_names_unknown;
                     egui::ScrollArea::vertical()
-                        .max_height(300.0)
+                        .max_height(list_height)
                         .auto_shrink([false, false])
                         .show_rows(ui, 22.0, names.len(), |ui, range| {
                             for i in range {
@@ -2029,7 +2078,7 @@ impl App {
                     if unknown {
                         ui.label(
                             RichText::new(
-                                "Tone names can't be read over Bluetooth on Windows, so this can't tell \
+                                "Tone names can't be read over this Bluetooth connection, so this can't tell \
                                  whether the slot is in use. Check it on the instrument, or connect by USB.",
                             )
                             .color(pal.amber),
@@ -2039,19 +2088,10 @@ impl App {
                     }
                 }
             }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let ready = self.ed.user_tones.is_some();
-                if ui
-                    .add_enabled(ready, theme::primary(ui, &format!("Save to User Tone {}", st.slot + 1)))
-                    .clicked()
-                {
-                    save = Some((st.part, st.slot, st.name.clone()));
-                }
-                if ui.button("Cancel").clicked() {
-                    close = true;
-                }
-            });
+            if !buttons_on_top {
+                ui.add_space(8.0);
+                buttons(ui, st);
+            }
         });
         if let Some((part, slot, name)) = save {
             self.ed.save_tone(part, slot, &name);
@@ -2070,6 +2110,11 @@ impl App {
                 if self.view.restore.is_none() && self.ed.scene.is_loaded() {
                     self.open_restore(std::path::Path::new(&f));
                 }
+            }
+            if std::env::var("AE30_DIALOG").as_deref() == Ok("save")
+                && self.view.save_scene.is_none()
+            {
+                self.open_save();
             }
         }
         let Some((path, at, requested)) = &mut self.shot else {
@@ -2111,6 +2156,22 @@ impl App {
             }
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+    }
+}
+
+/// Width and slot-list height for the Save dialogs: at most 420 × 300
+/// points, less in a small window (the dialog must fit).
+fn dialog_size(ctx: &egui::Context) -> (f32, f32) {
+    let screen = ctx.content_rect();
+    let width = 420.0_f32.min(screen.width() - 40.0);
+    let list = (screen.height() - 300.0).clamp(110.0, 300.0);
+    (width, list)
+}
+
+impl App {
+    /// A modal with a text field.
+    fn typing_modal(&self, _ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+        egui::Modal::new(id)
     }
 }
 

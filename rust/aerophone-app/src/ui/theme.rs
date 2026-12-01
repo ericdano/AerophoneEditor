@@ -249,6 +249,9 @@ fn visuals(theme: Theme, mut p: Palette, look: Look) -> Visuals {
         Theme::Dark => Color32::from_rgb(0x0B, 0x0D, 0x10),
         Theme::Light => Color32::WHITE,
     };
+    // Text fields like other controls: with the default (the window
+    // colour) a field in a dialog had no visible box.
+    v.text_edit_bg_color = Some(p.control);
     v.faint_bg_color = p.raised;
     v.warn_fg_color = p.amber;
     v.error_fg_color = p.bad;

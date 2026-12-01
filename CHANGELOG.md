@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.0.1 — 2026-12-01
+
+### Fixed
+
+- **Save dialogs:** the Name box looked like plain text, so it wasn't clear you could rename a scene or tone when saving. Text boxes now have a visible background everywhere.
+- **Small windows:** the Save Scene and Save Tone dialogs fit the window, with Save and Cancel right under the name.
+- **New/Rename setlist:** typing with an input method (for example Japanese or Chinese) was interrupted on every frame.
+- The tone picker's note about Bluetooth no longer says "on Windows" only.
+
+### Installing
+
+- **macOS:** open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- Your settings and setlists carry over.
+
 ## v1.0.0 — 2026-11-28
 
 Aerophone Editor 1.0: Windows now connects over Bluetooth MIDI as well as USB, and the app fits small windows.
