@@ -873,13 +873,24 @@ impl App {
                         let pl = &self.ed.playlist;
                         self.view.pl_name = Some((Some(pl.current), pl.list_name().to_string()));
                     }
+                    ui.menu_button("Row size", |ui| {
+                        for (s, label) in prefs::SetlistSize::ALL {
+                            if ui
+                                .selectable_label(self.prefs.setlist_size == s, label)
+                                .clicked()
+                            {
+                                self.prefs.setlist_size = s;
+                                self.prefs.save();
+                            }
+                        }
+                    });
                     ui.separator();
                     if ui.button("Delete setlist…").clicked() {
                         self.view.pl_confirm = Some(PlConfirm::Delete(self.ed.playlist.current));
                     }
                 })
                 .response
-                .on_hover_text("New, rename or delete setlists");
+                .on_hover_text("New, rename or delete setlists; row size");
                 let pl = &self.ed.playlist;
                 ui.spacing_mut().combo_width = ui.available_width();
                 egui::ComboBox::from_id_salt("setlist")
@@ -1814,14 +1825,25 @@ impl App {
         } else {
             "Preferences"
         };
+        // Fit small screens (a phone is narrower and, in landscape, lower than
+        // the window): keep it on screen and scroll what's left.
+        let fit = ctx.content_rect() - egui::Margin::same(8);
         egui::Window::new(title)
             .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
+            .default_pos(fit.center())
+            .constrain_to(fit)
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(480.0)
+            .default_width(480.0_f32.min(fit.width() - 16.0))
+            .max_width(fit.width() - 16.0)
+            .max_height(fit.height() - 20.0)
             .show(ctx, |ui| {
+              egui::ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .max_height(fit.height() - 90.0)
+                .min_scrolled_height((fit.height() - 90.0).min(560.0))
+                .show(ui, |ui| {
                 ui.label(theme::title("Appearance", 16.0));
                 ui.add_space(4.0);
                 egui::Grid::new("prefs_look")
@@ -1829,7 +1851,7 @@ impl App {
                     .spacing([18.0, 12.0])
                     .show(ui, |ui| {
                         ui.label("Theme");
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             for (t, label) in ThemeChoice::ALL {
                                 ui.selectable_value(&mut p.theme, t, label);
                             }
@@ -1871,7 +1893,7 @@ impl App {
                         ui.end_row();
 
                         ui.label("Interface size");
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let mut pct = (p.look.scale * 100.0).round() as u32;
                             for n in theme::SCALES {
                                 ui.selectable_value(&mut pct, n, format!("{n}%"));
@@ -1893,7 +1915,7 @@ impl App {
                     .spacing([18.0, 12.0])
                     .show(ui, |ui| {
                         ui.label("Knob speed");
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             for (k, label) in prefs::KnobSpeed::ALL {
                                 ui.selectable_value(&mut p.knob_speed, k, label);
                             }
@@ -1924,6 +1946,7 @@ impl App {
                         done = ui.add(theme::primary(ui, "Done")).clicked();
                     });
                 });
+              });
             });
         if reset {
             p = prefs::Prefs::default();
