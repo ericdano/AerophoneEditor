@@ -25,7 +25,7 @@ pub enum Open {
 impl Open {
     fn filter(self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Open::Tone(_) => SVZ,
+            Open::Tone(_) => TONE_IN,
             _ => SYX,
         }
     }
@@ -33,6 +33,8 @@ impl Open {
 
 const SYX: (&str, &[&str]) = ("SysEx", &["syx"]);
 const SVZ: (&str, &[&str]) = ("ZEN-Core tone", &["svz"]);
+/// Tones to import: .svz, or a ZENOLOGY .bin export.
+const TONE_IN: (&str, &[&str]) = ("ZEN-Core tone", &["svz", "bin"]);
 
 /// Files picked to open, waiting for the app.
 static OPENED: Mutex<Vec<(Open, PathBuf)>> = Mutex::new(Vec::new());

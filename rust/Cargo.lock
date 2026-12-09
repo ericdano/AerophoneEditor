@@ -152,6 +152,7 @@ dependencies = [
 name = "aerophone-core"
 version = "1.0.1"
 dependencies = [
+ "miniz_oxide 0.8.9",
  "serde",
  "serde_json",
 ]
