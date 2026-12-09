@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Song names in setlists:** give each setlist entry the name of the song it's for (right-click an entry ▸ Song name…). The setlist shows the song in large type with the scene name under it, and the Live tab shows it while that entry plays.
+- **Setlist size:** Settings ▸ Setlist size makes the setlist entries Small, Medium, Large or Extra large, to read them from a distance on stage. The setlist panel widens to match.
+- **ZEN-Core tone files (.svz):** the Tone tab can export a part's tone as a `.svz` file, the format ZENOLOGY and other ZEN-Core instruments use, and import one onto a part (Save Tone… then stores it). Tested on an AE-30: a tone exported from the instrument matches ZENOLOGY's own export byte for byte. Three minor settings (Velocity Control, PMT Level Curve, Portamento Curve Type) aren't carried over yet.
+
 ## v1.0.1 — 2026-12-01
 
 ### Fixed

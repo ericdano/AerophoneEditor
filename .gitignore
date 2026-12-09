@@ -1,3 +1,7 @@
 target/
 .DS_Store
 *.syx
+
+# Sample tone files and plug-in presets used for testing (never commit)
+/*.svz
+/*.aupreset

@@ -29,6 +29,10 @@ USAGE:
                                          one after another from SLOT, 1-600) and check each;
                                          without --yes, only shows what would be written
   aerophoneeditor stream-test                   time reading one scene with a single request
+  aerophoneeditor tone-dump [PART]              every parameter of a part's Temporary Tone
+                                         (block, offset, name, value; tab-separated)
+  aerophoneeditor tone-export PART FILE.svz     save a part's tone as a ZEN-Core .svz file
+  aerophoneeditor tone-import PART FILE.svz     load a .svz tone onto a part (not stored)
 
 Option: --port TEXT  use the MIDI port whose name contains TEXT
 (default: tries \"AE-30\", \"Aerophone\", \"AE-20\").";
@@ -55,6 +59,9 @@ pub fn run(cmd: &str, args: &[String], port: Option<&str>) -> Result<(), String>
         "poke-temp" => poke_temp(&hints, args),
         "poke-user" => poke_user(&hints, args),
         "tone-names" => tone_names(&hints),
+        "tone-dump" => tone_dump(&hints, args),
+        "tone-export" => tone_export(&hints, args),
+        "tone-import" => tone_import(&hints, args),
         "system-set" => system_set(port, args),
         _ => Err(format!("unknown command \"{cmd}\"\n\n{USAGE}")),
     }
@@ -188,6 +195,79 @@ fn scene(hints: &[&str]) -> Result<(), String> {
             println!("  {:<28} {}", p.label(), p.show(v));
         }
     }
+    Ok(())
+}
+
+fn part_arg(args: &[String]) -> Result<u8, String> {
+    match args.first() {
+        Some(a) => a
+            .parse()
+            .ok()
+            .filter(|p| (1..=4).contains(p))
+            .ok_or_else(|| format!("bad part \"{a}\" (1-4)")),
+        None => Ok(1),
+    }
+}
+
+/// A part's Temporary Tone, read from the instrument.
+fn read_tone(hints: &[&str], part: u8) -> Result<(Link, Session, Image), String> {
+    let (mut link, mut s, _) = connect(hints)?;
+    let mut img = Image::new(Area::TempTone(part));
+    load(&mut link, &mut s, &mut img)?;
+    if !img.is_loaded() {
+        return Err("the tone didn't load completely".into());
+    }
+    Ok((link, s, img))
+}
+
+/// Developer aid: every parameter of part `PART`'s Temporary Tone, one per
+/// line (block, offset, name, value), for comparing with tone files.
+fn tone_dump(hints: &[&str], args: &[String]) -> Result<(), String> {
+    let (_, _, img) = read_tone(hints, part_arg(args)?)?;
+    for b in &img.blocks {
+        let mut params: Vec<_> = b.table.fixed().collect();
+        if b.name().contains("mfx") {
+            if let Some(t) = b.get(0) {
+                params.extend(b.table.for_fx(t as u16));
+            }
+        }
+        for p in params {
+            if let Some(v) = b.value(p) {
+                println!("{}\t{}\t{}\t{}", b.name(), p.off, p.name, v);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn tone_export(hints: &[&str], args: &[String]) -> Result<(), String> {
+    let file = args.get(1).ok_or("usage: tone-export PART FILE.svz")?;
+    let part = part_arg(args)?;
+    let (_, _, img) = read_tone(hints, part)?;
+    std::fs::write(file, aerophone_core::svz::write(&img)).map_err(|e| e.to_string())?;
+    println!(
+        "Part {part}: \"{}\" saved to {file}",
+        img.scene_name().unwrap_or_default()
+    );
+    Ok(())
+}
+
+fn tone_import(hints: &[&str], args: &[String]) -> Result<(), String> {
+    let file = args.get(1).ok_or("usage: tone-import PART FILE.svz")?;
+    let part = part_arg(args)?;
+    let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+    let (mut link, mut s, img) = read_tone(hints, part)?;
+    let mut new = img.clone();
+    let (name, _) = aerophone_core::svz::read_into(&mut new, &bytes)?;
+    let mut blocks = 0;
+    for (n, o) in new.blocks.iter().zip(&img.blocks) {
+        if n.data != o.data {
+            s.write(n.addr, &n.data, false);
+            blocks += 1;
+        }
+    }
+    link.run(&mut s, LIMIT, |_, _| {})?;
+    println!("Part {part}: loaded \"{name}\" ({blocks} blocks changed; not stored)");
     Ok(())
 }
 

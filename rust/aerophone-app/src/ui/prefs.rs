@@ -40,6 +40,43 @@ impl KnobSpeed {
     }
 }
 
+/// How big the setlist entries are drawn (to read them from a distance).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetlistSize {
+    Small,
+    Medium,
+    Large,
+    ExtraLarge,
+}
+
+impl SetlistSize {
+    pub const ALL: [(SetlistSize, &'static str); 4] = [
+        (SetlistSize::Small, "Small"),
+        (SetlistSize::Medium, "Medium"),
+        (SetlistSize::Large, "Large"),
+        (SetlistSize::ExtraLarge, "Extra large"),
+    ];
+
+    /// Factor for the entries' text and row height.
+    pub fn scale(self) -> f32 {
+        match self {
+            SetlistSize::Small => 1.0,
+            SetlistSize::Medium => 1.25,
+            SetlistSize::Large => 1.6,
+            SetlistSize::ExtraLarge => 2.0,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            SetlistSize::Small => "small",
+            SetlistSize::Medium => "medium",
+            SetlistSize::Large => "large",
+            SetlistSize::ExtraLarge => "xlarge",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     pub theme: ThemeChoice,
@@ -52,6 +89,8 @@ pub struct Prefs {
     /// Live tab: whether the scene library and setlist panels are open.
     pub live_library: bool,
     pub live_setlist: bool,
+    /// Size of the setlist entries.
+    pub setlist_size: SetlistSize,
 }
 
 impl Default for Prefs {
@@ -64,6 +103,7 @@ impl Default for Prefs {
             tab: Tab::Live,
             live_library: true,
             live_setlist: true,
+            setlist_size: SetlistSize::Small,
         }
     }
 }
@@ -111,6 +151,11 @@ impl Prefs {
                     }
                 }
                 "hide_empty" => p.hide_empty = v == "1",
+                "setlist_size" => {
+                    if let Some(&(s, _)) = SetlistSize::ALL.iter().find(|(s, _)| s.key() == v) {
+                        p.setlist_size = s;
+                    }
+                }
                 "live_library" => p.live_library = v != "0",
                 "live_setlist" => p.live_setlist = v != "0",
                 "tab" => {
@@ -138,10 +183,11 @@ impl Prefs {
             u8::from(self.hide_empty),
         );
         t += &format!(
-            "tab={}\nlive_library={}\nlive_setlist={}\n",
+            "tab={}\nlive_library={}\nlive_setlist={}\nsetlist_size={}\n",
             self.tab.key(),
             u8::from(self.live_library),
-            u8::from(self.live_setlist)
+            u8::from(self.live_setlist),
+            self.setlist_size.key()
         );
         t
     }
@@ -180,6 +226,7 @@ mod tests {
             tab: Tab::Effects,
             live_library: false,
             live_setlist: true,
+            setlist_size: SetlistSize::Large,
         };
         assert_eq!(Prefs::parse(&p.to_text()), p);
         assert_eq!(

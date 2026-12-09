@@ -125,6 +125,8 @@ pub struct View {
     pub pl_list: usize,
     /// Naming a setlist: (which, or None for a new one; the name).
     pub pl_name: Option<(Option<usize>, String)>,
+    /// Naming the song of setlist entry (index, name).
+    pub pl_song: Option<(usize, String)>,
     pub pl_confirm: Option<PlConfirm>,
     /// Small window: one column, the scene
     /// list and setlist as full-window sheets instead of side panels.
@@ -165,6 +167,7 @@ impl Default for View {
             pl_selected: Default::default(),
             pl_list: 0,
             pl_name: None,
+            pl_song: None,
             pl_confirm: None,
             compact: false,
             sheet: None,
@@ -625,7 +628,7 @@ impl App {
         let pl = &self.ed.playlist;
         let n = pl.entries().len();
         let label = match pl.active {
-            Some(i) if i < n => format!("{}/{n} · {}", i + 1, pl.entries()[i].name()),
+            Some(i) if i < n => format!("{}/{n} · {}", i + 1, pl.entries()[i].title()),
             _ => format!("{} ({n})", pl.list_name()),
         };
         ui.horizontal(|ui| {
@@ -974,8 +977,25 @@ impl App {
                         .view
                         .pl_select
                         .then(|| self.view.pl_selected.contains(&i));
-                    let r =
-                        playlist_row(ui, i + 1, &name, &place, active == Some(i), pending, ticked);
+                    let song = e.song.clone();
+                    let (title, sub) = if song.is_empty() {
+                        (name.as_str(), None)
+                    } else {
+                        (song.as_str(), Some(name.as_str()))
+                    };
+                    let r = playlist_row(
+                        ui,
+                        PlRow {
+                            num: i + 1,
+                            title,
+                            sub,
+                            place: &place,
+                            selected: active == Some(i),
+                            pending,
+                            ticked,
+                            scale: self.prefs.setlist_size.scale(),
+                        },
+                    );
                     if r.clicked() {
                         if self.view.pl_select {
                             if !self.view.pl_selected.remove(&i) {
@@ -996,6 +1016,11 @@ impl App {
                         "Pick to play (right-click for more)"
                     })
                     .context_menu(|ui| {
+                        if ui.button("Song name…").clicked() {
+                            self.view.pl_song = Some((i, song.clone()));
+                            ui.close();
+                        }
+                        ui.separator();
                         if ui
                             .add_enabled(i > 0, egui::Button::new("Move up"))
                             .clicked()
@@ -1062,58 +1087,94 @@ impl App {
         );
     }
 
-    /// The setlist name and confirmation dialogs.
+    /// A small dialog asking for a name: Some(true) OK, Some(false)
+    /// cancelled, None still open.
+    fn name_dialog(
+        &self,
+        ctx: &egui::Context,
+        key: &str,
+        title: &str,
+        hint: &str,
+        ok: &str,
+        name: &mut String,
+    ) -> Option<bool> {
+        let mut done = None;
+        let id = egui::Id::unique(key);
+        let modal = self.typing_modal(ctx, id);
+        // Focus the field once, when the dialog opens: every
+        // request_focus also interrupts text input (an input method's
+        // composition would be cut off every frame).
+        let focus_once = id.with("focused");
+        let first = ctx.data(|d| d.get_temp::<bool>(focus_once).is_none());
+        let modal = modal.show(ctx, |ui| {
+            ui.set_width(300.0_f32.min(ui.available_width()));
+            ui.label(theme::title(title, 16.0));
+            ui.add_space(6.0);
+            let r = ui.add(
+                egui::TextEdit::singleline(name)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY),
+            );
+            if first {
+                r.request_focus();
+                ui.data_mut(|d| d.insert_temp(focus_once, true));
+            }
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    done = Some(false);
+                }
+                if ui.add(theme::primary(ui, ok)).clicked() || enter {
+                    done = Some(true);
+                }
+            });
+        });
+        if modal.should_close() && done.is_none() {
+            done = Some(false);
+        }
+        if done.is_some() {
+            ctx.data_mut(|d| d.remove::<bool>(focus_once));
+        }
+        done
+    }
+
+    /// The setlist name, song name and confirmation dialogs.
     fn setlist_dialogs(&mut self, ctx: &egui::Context) {
         if let Some((which, mut name)) = self.view.pl_name.take() {
-            let mut done = None;
-            let title = if which.is_some() {
-                "Rename setlist"
+            let (title, ok) = if which.is_some() {
+                ("Rename setlist", "Rename")
             } else {
-                "New setlist"
+                ("New setlist", "Create")
             };
-            let id = egui::Id::unique("setlist_name");
-            let modal = self.typing_modal(ctx, id);
-            // Focus the field once, when the dialog opens: every
-            // request_focus also interrupts text input (an input method's
-            // composition would be cut off every frame).
-            let focus_once = id.with("focused");
-            let first = ctx.data(|d| d.get_temp::<bool>(focus_once).is_none());
-            let modal = modal.show(ctx, |ui| {
-                ui.set_width(300.0_f32.min(ui.available_width()));
-                ui.label(theme::title(title, 16.0));
-                ui.add_space(6.0);
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut name)
-                        .hint_text("e.g. Friday at Blue Note")
-                        .desired_width(f32::INFINITY),
-                );
-                if first {
-                    r.request_focus();
-                    ui.data_mut(|d| d.insert_temp(focus_once, true));
-                }
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        done = Some(false);
-                    }
-                    let ok = if which.is_some() { "Rename" } else { "Create" };
-                    if ui.add(theme::primary(ui, ok)).clicked() || enter {
-                        done = Some(true);
-                    }
-                });
-            });
-            if modal.should_close() && done.is_none() {
-                done = Some(false);
-            }
-            if done.is_some() {
-                ctx.data_mut(|d| d.remove::<bool>(focus_once));
-            }
+            let done = self.name_dialog(
+                ctx,
+                "setlist_name",
+                title,
+                "e.g. Friday at Blue Note",
+                ok,
+                &mut name,
+            );
             match (done, which) {
                 (Some(true), Some(l)) => self.ed.setlist_rename(l, &name),
                 (Some(true), None) => self.ed.setlist_new(&name),
                 (Some(false), _) => {}
                 (None, _) => self.view.pl_name = Some((which, name)),
+            }
+        }
+        if let Some((i, mut song)) = self.view.pl_song.take() {
+            let done = self.name_dialog(
+                ctx,
+                "song_name",
+                "Song name",
+                "e.g. Autumn Leaves",
+                "OK",
+                &mut song,
+            );
+            match done {
+                Some(true) => self.ed.playlist_set_song(i, &song),
+                Some(false) => {}
+                None => self.view.pl_song = Some((i, song)),
             }
         }
         if let Some(c) = self.view.pl_confirm {
@@ -1469,6 +1530,17 @@ impl App {
     }
 
     /// Read a `.syx` file and open the Restore window for it.
+    /// Files picked in the open dialogs.
+    fn poll_files(&mut self) {
+        while let Some((why, path)) = files::take_opened() {
+            match why {
+                files::Open::Import => self.ed.import_scene(&path),
+                files::Open::Restore => self.open_restore(&path),
+                files::Open::Tone(part) => self.ed.import_tone_svz(part, &path),
+            }
+        }
+    }
+
     pub fn open_restore(&mut self, path: &std::path::Path) {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
@@ -1832,6 +1904,16 @@ impl App {
 
                         ui.label("Scene list");
                         ui.checkbox(&mut p.hide_empty, "Hide empty slots (INIT SCENE)");
+                        ui.end_row();
+
+                        ui.label("Setlist size");
+                        ui.horizontal_wrapped(|ui| {
+                            for (s, label) in prefs::SetlistSize::ALL {
+                                ui.selectable_value(&mut p.setlist_size, s, label);
+                            }
+                        })
+                        .response
+                        .on_hover_text("How big the setlist entries are, to read them from a distance on stage.");
                         ui.end_row();
                     });
 
@@ -2234,18 +2316,29 @@ fn lib_row_w(
 }
 
 /// A playlist row: number, name, and where it plays from.
-fn playlist_row(
-    ui: &mut Ui,
+/// What a setlist row shows.
+struct PlRow<'a> {
     num: usize,
-    name: &str,
-    place: &str,
+    /// The song name, or the scene name when there's no song.
+    title: &'a str,
+    /// The scene name under the song name.
+    sub: Option<&'a str>,
+    /// Where it plays from (user scene), under the name.
+    place: &'a str,
     selected: bool,
     pending: bool,
+    /// Select mode: whether it's ticked.
     ticked: Option<bool>,
-) -> egui::Response {
+    /// Setlist size (1 = small).
+    scale: f32,
+}
+
+fn playlist_row(ui: &mut Ui, row: PlRow) -> egui::Response {
     let pal = palette(ui);
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-    let bg = if selected {
+    let k = row.scale;
+    let h = 44.0 * k;
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    let bg = if row.selected {
         pal.accent_soft
     } else if r.hovered() {
         pal.hover
@@ -2254,10 +2347,13 @@ fn playlist_row(
     };
     let p = ui.painter();
     p.rect_filled(rect, 6.0, bg);
+    let left = 34.0 * k;
     // In select mode, a tick box replaces the number.
-    if let Some(on) = ticked {
-        let b =
-            egui::Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(15.0, 15.0));
+    if let Some(on) = row.ticked {
+        let b = egui::Rect::from_center_size(
+            rect.left_center() + vec2(16.0 * k, 0.0),
+            vec2(15.0 * k, 15.0 * k),
+        );
         if on {
             p.rect_filled(b, 3.0, pal.accent);
             p.line(
@@ -2280,26 +2376,38 @@ fn playlist_row(
         p.text(
             rect.left_center() + vec2(10.0, 0.0),
             egui::Align2::LEFT_CENTER,
-            num.to_string(),
-            egui::FontId::proportional(12.0),
-            if selected { pal.accent } else { pal.weak },
+            row.num.to_string(),
+            egui::FontId::proportional(12.0 * k),
+            if row.selected { pal.accent } else { pal.weak },
         );
     }
-    p.text(
-        rect.right_center() - vec2(8.0, 0.0),
-        egui::Align2::RIGHT_CENTER,
-        place,
-        egui::FontId::proportional(11.0),
-        if pending { pal.amber } else { pal.weak },
-    );
-    let font = egui::FontId::new(14.0, theme::semibold());
-    p.text(
-        rect.left_center() + vec2(34.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        name,
-        font,
+    // Line 1: the song (or scene) name across the whole row. Line 2: the
+    // scene name (when there's a song) and where it plays from.
+    let room = (rect.width() - left - 8.0).max(20.0);
+    let text = |s: &str, font: egui::FontId, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let title = text(
+        row.title,
+        egui::FontId::new(15.0 * k, theme::semibold()),
         pal.text,
     );
+    let detail = match row.sub {
+        Some(scene) => format!("{scene} · {}", row.place),
+        None => row.place.to_string(),
+    };
+    let sub = text(
+        &detail,
+        egui::FontId::proportional(11.5 * k),
+        if row.pending { pal.amber } else { pal.weak },
+    );
+    let (th, sh) = (title.size().y, sub.size().y);
+    let x = rect.left() + left;
+    let y = rect.center().y - (th + sh) / 2.0;
+    p.galley(egui::pos2(x, y), title, pal.text);
+    p.galley(egui::pos2(x, y + th), sub, pal.weak);
     r
 }
 
@@ -2360,6 +2468,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(40));
         }
         self.handle_commands(&ctx);
+        self.poll_files();
 
         let pal = if ctx.global_style().visuals.dark_mode {
             theme::DARK
@@ -2477,10 +2586,14 @@ impl eframe::App for App {
                     self.set_live_panels(self.prefs.live_library, true);
                 }
             } else {
-                egui::Panel::right("playlist")
+                // Wider for bigger setlist entries (its own id per size, so
+                // a size change brings its default width; still resizable).
+                let k = self.prefs.setlist_size.scale();
+                let width = (280.0 * (1.0 + (k - 1.0) * 0.8)).min(screen.width() * 0.45);
+                egui::Panel::right(egui::Id::unique(("playlist", (k * 100.0) as u32)))
                     .frame(bar.inner_margin(egui::Margin::symmetric(10, 6)))
                     .resizable(true)
-                    .default_size(280.0)
+                    .default_size(width)
                     .min_size(220.0)
                     .show(ui, |ui| self.playlist(ui));
             }

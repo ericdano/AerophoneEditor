@@ -132,9 +132,7 @@ impl App {
             Command::About => self.view.about = true,
             Command::SaveScene => self.open_save(),
             Command::Import if self.ed.is_online() => {
-                if let Some(path) = super::files::pick_syx() {
-                    self.ed.import_scene(&path);
-                }
+                super::files::open(super::files::Open::Import);
             }
             Command::Export if loaded => {
                 let name = format!("{}.syx", super::safe_file_name(&self.ed.scene_name()));
@@ -148,9 +146,7 @@ impl App {
             Command::Restore
                 if self.ed.is_online() && self.ed.backup.is_none() && self.ed.restore.is_none() =>
             {
-                if let Some(path) = super::files::pick_syx() {
-                    self.open_restore(&path);
-                }
+                super::files::open(super::files::Open::Restore);
             }
             Command::Undo => self.ed.undo(),
             Command::Redo => self.ed.redo(),

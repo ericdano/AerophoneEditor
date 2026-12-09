@@ -10,6 +10,7 @@ pub mod read;
 pub mod scene;
 pub mod session;
 pub mod sim;
+pub mod svz;
 pub mod sysex;
 pub mod syx;
 

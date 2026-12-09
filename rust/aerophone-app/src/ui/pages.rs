@@ -803,13 +803,26 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
         ui.label(RichText::new(format!("{place}   ·   {list}")).color(pal.weak));
     }
     // (Low windows show the name in the top bar already.)
+    // The song of the setlist entry playing, if it has one.
+    let song = ed
+        .playlist
+        .active
+        .and_then(|i| ed.playlist.entries().get(i))
+        .map(|e| e.song.clone())
+        .filter(|s| !s.is_empty());
     if !short {
         ui.horizontal(|ui| {
-            ui.label(theme::title(ed.scene_name(), 34.0));
+            ui.label(theme::title(
+                song.as_deref().unwrap_or(&ed.scene_name()),
+                34.0,
+            ));
             if ed.dirty {
                 ui.label(RichText::new("edited").color(pal.amber));
             }
         });
+        if song.is_some() {
+            ui.label(theme::title(ed.scene_name(), 18.0));
+        }
         let tones: Vec<String> = parts_on(ed).into_iter().map(|p| ed.tone_label(p)).collect();
         ui.label(RichText::new(tones.join("  ·  ")).color(pal.weak));
     }
@@ -1097,6 +1110,24 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                 }
                 if ui.button("Change tone…").clicked() {
                     view.tone_picker = Some(part);
+                }
+                if ui
+                    .button("Export…")
+                    .on_hover_text("Save this tone as a ZEN-Core .svz file, to edit in ZENOLOGY")
+                    .clicked()
+                {
+                    let name = ed.image(t).scene_name().unwrap_or_default();
+                    let file = format!("{}.svz", super::safe_file_name(&name));
+                    if let Some(path) = super::files::save_svz(&file) {
+                        ed.export_tone_svz(part, &path);
+                    }
+                }
+                if ui
+                    .button("Import…")
+                    .on_hover_text("Load a ZEN-Core .svz tone (e.g. from ZENOLOGY) onto this part")
+                    .clicked()
+                {
+                    super::files::open(super::files::Open::Tone(part));
                 }
             });
         });

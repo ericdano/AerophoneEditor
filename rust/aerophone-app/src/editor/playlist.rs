@@ -38,11 +38,22 @@ pub struct Entry {
     pub changed: bool,
     /// `slot` holds exactly `scene`.
     pub stored: bool,
+    /// The song this entry is for ("" = none); shown with the scene name.
+    pub song: String,
 }
 
 impl Entry {
     pub fn name(&self) -> String {
         self.scene.scene_name().unwrap_or_default()
+    }
+
+    /// The song name, or the scene name for an entry without one.
+    pub fn title(&self) -> String {
+        if self.song.is_empty() {
+            self.name()
+        } else {
+            self.song.clone()
+        }
     }
 
     pub fn source_ref(&self) -> Option<SceneRef> {
@@ -172,7 +183,15 @@ impl Playlist {
                         changed: *changed == "1" || source.is_none(),
                         stored: *stored == "1" && slot.is_some(),
                         slot,
+                        song: String::new(),
                     });
+                }
+                // The song of the entry before (its own line, so older
+                // versions still read the file).
+                ["song", song] => {
+                    if let Some(e) = lists.last_mut().and_then(|l| l.entries.last_mut()) {
+                        e.song = song.to_string();
+                    }
                 }
                 ["spare", slot, name] => {
                     if let Ok(n) = slot.parse::<u16>() {
@@ -212,6 +231,9 @@ impl Playlist {
                     u8::from(e.changed),
                     u8::from(e.stored)
                 );
+                if !e.song.is_empty() {
+                    s += &format!("song\t{}\n", e.song.replace(['\t', '\n'], " "));
+                }
             }
         }
         s += &format!("current\t{}\n", self.current);
@@ -316,6 +338,7 @@ impl Editor {
             slot: None,
             changed: self.dirty || source.is_none(),
             stored: false,
+            song: String::new(),
         };
         let name = entry.name();
         self.playlist.entries_mut().push(entry);
@@ -393,6 +416,14 @@ impl Editor {
         let name = name.trim();
         if let (Some(list), false) = (self.playlist.lists.get_mut(l), name.is_empty()) {
             list.name = name.to_string();
+            self.save_playlist();
+        }
+    }
+
+    /// Name the song entry `i` of the shown setlist is for ("" clears it).
+    pub fn playlist_set_song(&mut self, i: usize, song: &str) {
+        if let Some(e) = self.playlist.entries_mut().get_mut(i) {
+            e.song = song.trim().replace(['\t', '\n'], " ");
             self.save_playlist();
         }
     }
@@ -690,6 +721,7 @@ mod tests {
             slot: Some((599, "A".into())),
             changed: true,
             stored: true,
+            song: "Autumn Leaves".into(),
         });
         p.entries_mut().push(Entry {
             scene: scene("B"),
@@ -697,6 +729,7 @@ mod tests {
             slot: None,
             changed: true,
             stored: false,
+            song: String::new(),
         });
         p.spare.push((598, "Old".into()));
         let text = p.to_text();
@@ -709,7 +742,14 @@ mod tests {
         assert_eq!(q.entries()[0].slot, Some((599, "A".into())));
         assert!(q.entries()[0].stored);
         assert_eq!(q.entries()[1].name(), "B");
+        assert_eq!(q.entries()[0].song, "Autumn Leaves");
+        assert_eq!(q.entries()[0].title(), "Autumn Leaves");
+        assert_eq!(q.entries()[1].song, "");
+        assert_eq!(q.entries()[1].title(), "B");
         assert_eq!(q.spare, [(598, "Old".into())]);
+        // The song is its own line: an older version, which reads only the
+        // entry lines, still loads the setlist.
+        assert!(text.contains("\nsong\tAutumn Leaves\n"));
     }
 
     #[test]
@@ -722,6 +762,7 @@ mod tests {
                 slot: None,
                 changed: true,
                 stored: false,
+                song: String::new(),
             });
         }
         assert_eq!(ed.playlist_slot(0), Some(599));
@@ -751,6 +792,7 @@ mod tests {
             slot: None,
             changed: true,
             stored: false,
+            song: String::new(),
         });
         ed.playlist_play(0);
         let e = &ed.playlist.entries()[0];
@@ -777,6 +819,7 @@ mod tests {
             slot: None,
             changed: false,
             stored: false,
+            song: String::new(),
         };
         // Same name in U01-07: selected by number.
         ed.playlist.entries_mut().push(entry("VA Simple Sine"));
@@ -806,6 +849,7 @@ mod tests {
             slot,
             changed: false,
             stored: false,
+            song: String::new(),
         };
         ed.playlist
             .entries_mut()

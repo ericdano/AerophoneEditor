@@ -14,6 +14,7 @@ use aerophone_core::image::{name_bytes, Area, Image};
 use aerophone_core::params::{data, Param};
 use aerophone_core::scene::SceneRef;
 use aerophone_core::session::{Event, SceneName, Session, SERIAL_READ, USER_TONES};
+use aerophone_core::svz;
 use aerophone_core::sysex::{Addr, Identity, Model};
 use aerophone_core::syx;
 
@@ -418,12 +419,14 @@ impl Editor {
         demo.lists[0].name = "Demo Gig".into();
         demo.lists[0].entries = aerophone_core::sim::demo_setlist()
             .into_iter()
-            .map(|(source, scene)| playlist::Entry {
+            .zip(DEMO_SONGS.iter().chain(std::iter::repeat(&"")))
+            .map(|((source, scene), song)| playlist::Entry {
                 scene,
                 source: Some(source),
                 slot: None,
                 changed: false,
                 stored: false,
+                song: song.to_string(),
             })
             .collect();
         self.saved_playlist = Some(std::mem::replace(&mut self.playlist, demo));
@@ -1182,6 +1185,60 @@ impl Editor {
         ));
     }
 
+    /// Save part `part`'s tone as a ZEN-Core `.svz` file (ZENOLOGY and
+    /// other ZEN-Core instruments open it; see `aerophone_core::svz`).
+    pub fn export_tone_svz(&mut self, part: u8, path: &Path) {
+        let tone = &self.tones[usize::from(part - 1)];
+        if !tone.is_loaded() {
+            return self.warn("The tone hasn't finished loading.");
+        }
+        match std::fs::write(path, svz::write(tone)) {
+            Ok(()) => self.tell(format!("Exported the tone to {}", path.display())),
+            Err(e) => self.warn(format!("Couldn't write {}: {e}", path.display())),
+        }
+    }
+
+    /// Load the tone in a `.svz` file onto part `part` (its Temporary Tone;
+    /// Save Tone stores it). Settings the file has no place for keep their
+    /// values.
+    pub fn import_tone_svz(&mut self, part: u8, path: &Path) {
+        let p = usize::from(part - 1);
+        if !self.tone_editable(part) {
+            return self.warn(format!(
+                "Part {part} plays a tone that can't be edited. Choose a ZEN-Core tone for it first."
+            ));
+        }
+        if !self.tones[p].is_loaded() {
+            return self.warn("The tone hasn't finished loading.");
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => return self.warn(format!("Couldn't read {}: {e}", path.display())),
+        };
+        let mut img = self.tones[p].clone();
+        let (name, count) = match svz::read_into(&mut img, &bytes) {
+            Ok(r) => r,
+            Err(e) => return self.warn(format!("Couldn't import {}: {e}", path.display())),
+        };
+        for (new, old) in img.blocks.iter().zip(&self.tones[p].blocks) {
+            if new.data != old.data {
+                self.session.write(new.addr, &new.data, false);
+            }
+        }
+        self.tones[p] = img;
+        let target = Target::Tone(part);
+        self.undo.retain(|e| e.target != target);
+        self.redo.retain(|e| e.target != target);
+        let more = if count > 1 {
+            format!(" (the file holds {count} tones; this is the first)")
+        } else {
+            String::new()
+        };
+        self.tell(format!(
+            "Loaded \"{name}\" onto part {part}{more}. Save Tone… keeps it."
+        ));
+    }
+
     pub fn export_scene(&mut self, path: &Path) {
         if !self.scene.is_loaded() {
             return self.warn("The scene hasn't finished loading.");
@@ -1518,6 +1575,15 @@ pub fn serial_link(label: &str) -> bool {
         _ => cfg!(windows) && label.contains("Bluetooth"),
     }
 }
+
+/// Song names for the demo setlist's entries.
+const DEMO_SONGS: [&str; 5] = [
+    "Opening Number",
+    "Blue in the Evening",
+    "Uptown Shuffle",
+    "Slow Waltz",
+    "Last Call",
+];
 
 /// Developer aid: `AE30_LOG=1` prints connection steps with the seconds
 /// since start to stderr.
