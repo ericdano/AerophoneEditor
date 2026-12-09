@@ -1,12 +1,24 @@
 # Changelog
 
-## Unreleased
+## v1.1.0 — 2026-12-08
+
+Setlists for the stage: song names and bigger rows. Tones can now go to and from ZENOLOGY.
 
 ### Added
 
 - **Song names in setlists:** give each setlist entry the name of the song it's for (right-click an entry ▸ Song name…). The setlist shows the song in large type with the scene name under it, and the Live tab shows it while that entry plays.
-- **Setlist size:** Settings ▸ Setlist size makes the setlist entries Small, Medium, Large or Extra large, to read them from a distance on stage. The setlist panel widens to match.
+- **Setlist size:** the setlist's ⋯ menu ▸ Row size (or Settings ▸ Setlist size) makes the setlist entries Small, Medium, Large or Extra large, to read them from a distance on stage. The setlist panel widens to match.
 - **ZEN-Core tone files (.svz):** the Tone tab can export a part's tone as a `.svz` file, the format ZENOLOGY and other ZEN-Core instruments use, and import one onto a part (Save Tone… then stores it). Tested on an AE-30: a tone exported from the instrument matches ZENOLOGY's own export byte for byte. Three minor settings (Velocity Control, PMT Level Curve, Portamento Curve Type) aren't carried over yet. Import also reads ZENOLOGY's `.bin` tone exports.
+
+### Fixed
+
+- **Settings in small windows:** the Settings window stays on screen and scrolls when the window is small.
+
+### Installing
+
+- **macOS:** open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- Your settings and setlists carry over. Setlists saved with song names still open in older versions (without the song names).
 
 ## v1.0.1 — 2026-12-01
 
