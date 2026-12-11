@@ -2521,7 +2521,10 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
         let screen = ctx.content_rect();
-        self.view.compact = screen.width() < 760.0 || screen.height() < 520.0;
+        // Tall and not very wide (an 11-inch tablet in portrait): side panels
+        // would leave the page a narrow column, so use sheets there too.
+        let tall = screen.height() > screen.width() && screen.width() < 900.0;
+        self.view.compact = screen.width() < 760.0 || screen.height() < 520.0 || tall;
         // Developer aid: `AE30_SHEET=scenes|setlist` opens one (compact only).
         if !self.started_sheet && self.ed.is_online() {
             self.started_sheet = true;
