@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.2.0 — 2026-12-16
+
+The editor now keeps itself up to date.
+
+### Added
+
+- **Updates:** once a day the editor checks GitHub for a new version and shows **Update available** in the status bar. **Install and Relaunch** downloads it, checks it, puts it in place of the old version and opens it again; settings and setlists stay. Nothing is installed without asking. On macOS the new version must be signed by the same developer, and the app updates itself from the Applications folder (or another folder you can change). Turn the daily check off in Settings ▸ Updates, or check any time with **Check for Updates…** (app menu on macOS, ☰ menu on Windows).
+
+### Changed
+
+- **Tall, narrow windows** use the compact layout, so the page isn't squeezed between the side panels.
+
+### Installing
+
+- **macOS:** open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- This version has to be installed by hand once; later versions can install themselves.
+- Your settings and setlists carry over.
+
 ## v1.1.0 — 2026-12-08
 
 Setlists for the stage: song names and bigger rows. Tones can now go to and from ZENOLOGY.
