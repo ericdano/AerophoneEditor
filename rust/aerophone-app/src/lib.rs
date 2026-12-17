@@ -5,3 +5,4 @@ pub mod editor;
 pub mod midi;
 pub mod paths;
 pub mod ui;
+pub mod update;

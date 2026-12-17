@@ -33,6 +33,8 @@ USAGE:
                                          (block, offset, name, value; tab-separated)
   aerophoneeditor tone-export PART FILE.svz     save a part's tone as a ZEN-Core .svz file
   aerophoneeditor tone-import PART FILE.svz     load a .svz tone onto a part (not stored)
+  aerophoneeditor update [--install]            look for a newer release (macOS, Windows);
+                                         --install puts it in place of this copy
 
 Option: --port TEXT  use the MIDI port whose name contains TEXT
 (default: tries \"AE-30\", \"Aerophone\", \"AE-20\").";
@@ -63,6 +65,7 @@ pub fn run(cmd: &str, args: &[String], port: Option<&str>) -> Result<(), String>
         "tone-export" => tone_export(&hints, args),
         "tone-import" => tone_import(&hints, args),
         "system-set" => system_set(port, args),
+        "update" => crate::update::cli(args),
         _ => Err(format!("unknown command \"{cmd}\"\n\n{USAGE}")),
     }
 }

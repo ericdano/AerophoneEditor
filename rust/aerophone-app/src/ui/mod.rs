@@ -7,6 +7,7 @@ mod native_menu;
 mod pages;
 pub mod prefs;
 pub mod theme;
+mod updates;
 mod widgets;
 
 pub use commands::{Command, ThemeChoice};
@@ -117,6 +118,8 @@ pub struct View {
     pub restore: Option<RestoreUi>,
     pub about: bool,
     pub prefs: bool,
+    /// The Software Update dialog.
+    pub update: bool,
     /// The playlist entry last scrolled into view.
     pub playlist_shown: Option<usize>,
     /// Setlist select mode, the entries ticked, and the setlist they're in.
@@ -162,6 +165,7 @@ impl Default for View {
             restore: None,
             about: false,
             prefs: false,
+            update: false,
             playlist_shown: None,
             pl_select: false,
             pl_selected: Default::default(),
@@ -190,6 +194,9 @@ pub struct App {
     icon: Option<egui::TextureHandle>,
     /// Developer aid: `AE30_SCREENSHOT=file.png` saves the window once loaded.
     shot: Option<(String, std::time::Instant, bool)>,
+    updater: crate::update::Updater,
+    /// An update is in: the window is closing.
+    quitting: bool,
 }
 
 impl Default for App {
@@ -222,6 +229,8 @@ impl App {
             shot: std::env::var("AE30_SCREENSHOT")
                 .ok()
                 .map(|p| (p, std::time::Instant::now(), false)),
+            updater: crate::update::Updater::new(),
+            quitting: false,
         }
     }
 
@@ -1315,6 +1324,7 @@ impl App {
                     }));
                 }
             }
+            self.update_button(ui);
             if self.view.compact {
                 return;
             }
@@ -1939,6 +1949,11 @@ impl App {
                         ui.end_row();
                     });
 
+                if crate::update::SUPPORTED {
+                    ui.add_space(12.0);
+                    self.update_settings(ui, &mut p.check_updates);
+                }
+
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     reset = ui.button("Reset to Defaults").clicked();
@@ -2216,6 +2231,9 @@ impl App {
                     self.open_restore(std::path::Path::new(&f));
                 }
             }
+            if std::env::var("AE30_DIALOG").as_deref() == Ok("update") && !self.view.update {
+                self.check_updates(ctx, true);
+            }
             if std::env::var("AE30_DIALOG").as_deref() == Ok("save")
                 && self.view.save_scene.is_none()
             {
@@ -2491,6 +2509,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(40));
         }
         self.handle_commands(&ctx);
+        self.updates_tick(&ctx);
         self.poll_files();
 
         let pal = if ctx.global_style().visuals.dark_mode {
@@ -2551,7 +2570,8 @@ impl eframe::App for App {
                 .ed
                 .status
                 .as_ref()
-                .is_none_or(|(_, at, _)| at.elapsed() >= Duration::from_secs(8));
+                .is_none_or(|(_, at, _)| at.elapsed() >= Duration::from_secs(8))
+            && !self.update_notice();
         if !quiet {
             egui::Panel::bottom("status")
                 .frame(bar.inner_margin(egui::Margin::symmetric(14, 5)))
@@ -2654,6 +2674,7 @@ impl eframe::App for App {
         self.save_tone_dialog(&ctx);
         self.setlist_dialogs(&ctx);
         self.about_dialog(&ctx);
+        self.update_dialog(&ctx);
         self.preferences_window(&ctx);
         self.screenshot(&ctx);
         #[cfg(target_os = "macos")]

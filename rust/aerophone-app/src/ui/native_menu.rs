@@ -52,6 +52,7 @@ impl NativeMenu {
             i
         };
         let about = item(&format!("About {APP_NAME}"), Command::About, None);
+        let updates = item("Check for Updates…", Command::CheckUpdates, None);
         let settings = item("Settings…", Command::Preferences, key(Code::Comma));
 
         let save = item("Save to User Scene…", Command::SaveScene, key(Code::KeyS));
@@ -102,6 +103,7 @@ impl NativeMenu {
         let app_menu = Submenu::new(APP_NAME, true);
         let _ = app_menu.append_items(&[
             &about,
+            &updates,
             &sep(),
             &settings,
             &sep(),

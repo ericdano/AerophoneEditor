@@ -142,6 +142,8 @@ fn renderer() -> eframe::Renderer {
 }
 
 fn gui() -> ExitCode {
+    // Started by an update: let the old version quit first.
+    aerophone_app::update::after_launch();
     // A crash would otherwise close the app without a word on Windows.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

@@ -91,6 +91,8 @@ pub struct Prefs {
     pub live_setlist: bool,
     /// Size of the setlist entries.
     pub setlist_size: SetlistSize,
+    /// Look for a new version once a day (macOS, Windows).
+    pub check_updates: bool,
 }
 
 impl Default for Prefs {
@@ -104,6 +106,7 @@ impl Default for Prefs {
             live_library: true,
             live_setlist: true,
             setlist_size: SetlistSize::Small,
+            check_updates: true,
         }
     }
 }
@@ -156,6 +159,7 @@ impl Prefs {
                         p.setlist_size = s;
                     }
                 }
+                "check_updates" => p.check_updates = v != "0",
                 "live_library" => p.live_library = v != "0",
                 "live_setlist" => p.live_setlist = v != "0",
                 "tab" => {
@@ -189,6 +193,7 @@ impl Prefs {
             u8::from(self.live_setlist),
             self.setlist_size.key()
         );
+        t += &format!("check_updates={}\n", u8::from(self.check_updates));
         t
     }
 
@@ -227,6 +232,7 @@ mod tests {
             live_library: false,
             live_setlist: true,
             setlist_size: SetlistSize::Large,
+            check_updates: false,
         };
         assert_eq!(Prefs::parse(&p.to_text()), p);
         assert_eq!(

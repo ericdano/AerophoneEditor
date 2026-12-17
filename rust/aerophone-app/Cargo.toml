@@ -24,6 +24,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Console",
     "Win32_System_Com",
+    "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # WinRT MIDI (Windows.Devices.Midi) instead of WinMM: it also lists
@@ -32,6 +33,15 @@ midir = { version = "0.11.2", features = ["winrt"] }
 # OpenGL as a fallback for PCs without usable DirectX 12/Vulkan graphics.
 eframe = { version = "0.37.0", features = ["glow"] }
 pollster = "1.0.3"
+
+# Updates (update.rs), desktop releases only.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+crc32fast = "1.5.6"
+miniz_oxide = "0.8"
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+# Update check and download (update.rs): the OS TLS stack and trust store.
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"

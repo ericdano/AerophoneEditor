@@ -63,6 +63,8 @@ pub enum Command {
     Theme(ThemeChoice),
     Preferences,
     RolandSupport,
+    /// Look for a new version (macOS, Windows).
+    CheckUpdates,
 }
 
 pub const TABS: [(Tab, &str, Key); 7] = [
@@ -163,6 +165,7 @@ impl App {
                 self.prefs.save();
             }
             Command::Preferences => self.view.prefs = true,
+            Command::CheckUpdates => self.check_updates(ctx, true),
             Command::RolandSupport => ctx.open_url(egui::OpenUrl::new_tab(
                 "https://www.roland.com/us/support/by_product/aerophone_pro/owners_manuals/",
             )),
@@ -247,6 +250,9 @@ impl App {
         ui.separator();
         if item(ui, true, "Roland AE-30 Manuals", None) {
             run = Some(Command::RolandSupport);
+        }
+        if crate::update::SUPPORTED && item(ui, true, "Check for Updates…", None) {
+            run = Some(Command::CheckUpdates);
         }
         if item(ui, true, "About", None) {
             run = Some(Command::About);
