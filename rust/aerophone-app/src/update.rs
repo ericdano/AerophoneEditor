@@ -386,7 +386,10 @@ impl Updater {
     pub fn skip(&mut self, version: &str) {
         self.skipped = Some(version.into());
         self.save_memo();
-        self.dismiss();
+        // Unlike `dismiss`, drop the offer too, so the status bar notice goes.
+        if !self.state().busy() {
+            self.set(State::Idle);
+        }
     }
 
     /// Back to idle (closing the dialog), unless something is running.

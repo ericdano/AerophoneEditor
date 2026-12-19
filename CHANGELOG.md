@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.1 — 2026-12-19
+
+A small fix for the update notice.
+
+### Fixed
+
+- **Skip This Version** now also clears **Update available** from the status bar right away, instead of leaving it there until the editor is restarted.
+
+### Installing
+
+- **From 1.2.0:** choose **Update available** in the status bar (or **Check for Updates…**) and **Install and Relaunch**.
+- **macOS:** or open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** or unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- Your settings and setlists carry over.
+
 ## v1.2.0 — 2026-12-16
 
 The editor now keeps itself up to date.
