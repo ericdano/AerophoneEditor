@@ -25,7 +25,7 @@ Copyright © 2027 Eric Dannewitz. If you find it useful, you can [buy me a coffe
 
   <img src="docs/images/controllers.png" width="70%">
 
-- **Tone:** a ZEN-Core tone editor covering oscillators, pitch, filter, amp, envelopes you can drag, two LFOs, matrix control, partial EQ, structure and the tone's effect.
+- **Tone:** a ZEN-Core tone editor covering oscillators, pitch, filter, amp, envelopes you can drag, two LFOs, matrix control, partial EQ, structure and the tone's effect. Tones go to and from **ZENOLOGY**: Import… loads a ZEN-Core `.svz` tone file or a ZENOLOGY `.bin` tone export onto a part, and Export… writes the part's tone as a `.svz` file that ZENOLOGY opens.
 
   <img src="docs/images/tone.png" width="70%">
 
@@ -37,6 +37,7 @@ Copyright © 2027 Eric Dannewitz. If you find it useful, you can [buy me a coffe
   - searchable user and preset scene lists
   - saving to a user scene or user tone
   - import and export of `.syx` scene files
+  - import of ZENOLOGY tones (`.svz` and `.bin`) and export as `.svz`; Save Tone… stores an imported tone in a user tone
   - a backup of user scenes to a single `.syx` file, and restoring it with every scene checked
 - **Live feedback:** breath and pitch bend meters, the playing note, and edits made on the AE-30's panel appear in the editor.
 - **Mac and Windows:** a native menu bar and unified title bar on macOS, and a menu in the window on Windows. Preferences cover theme, accent colour, corners, interface size and knob speed.
