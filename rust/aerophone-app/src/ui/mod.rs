@@ -432,7 +432,8 @@ impl App {
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !self.has_native_menu() {
-                    ui.menu_button("☰", |ui| self.menu_contents(ui))
+                    let below = ui.max_rect().bottom();
+                    ui.menu_button("☰", |ui| self.menu_contents(ui, below))
                         .response
                         .on_hover_text("Menu");
                 }
@@ -524,7 +525,8 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !self.has_native_menu() {
-                    ui.menu_button("☰", |ui| self.menu_contents(ui));
+                    let below = ui.max_rect().bottom();
+                    ui.menu_button("☰", |ui| self.menu_contents(ui, below));
                 }
                 if loaded {
                     if ui.add(theme::primary(ui, "Save…")).clicked() {

@@ -173,8 +173,20 @@ impl App {
         }
     }
 
-    /// The in-window menu, for platforms without a native menu bar.
-    pub fn menu_contents(&mut self, ui: &mut egui::Ui) {
+    /// The in-window menu, for platforms without a native menu bar, opened
+    /// from a button whose row ends at `below`. Where the window is too low
+    /// for it, the menu scrolls (otherwise egui would push it up over the
+    /// button and the top of the window).
+    pub fn menu_contents(&mut self, ui: &mut egui::Ui, below: f32) {
+        // The popup's gap and frame margins.
+        const SLACK: f32 = 24.0;
+        let room = (menu_space(ui.ctx()).bottom() - below - SLACK).max(120.0);
+        egui::ScrollArea::vertical()
+            .max_height(room)
+            .show(ui, |ui| self.menu_items(ui));
+    }
+
+    fn menu_items(&mut self, ui: &mut egui::Ui) {
         let s = self.menu_state();
         let ctx = ui.ctx().clone();
         let mut run = None;
@@ -261,4 +273,9 @@ impl App {
             self.run_command(&ctx, c);
         }
     }
+}
+
+/// Where a menu may go: the window.
+fn menu_space(ctx: &egui::Context) -> egui::Rect {
+    ctx.content_rect()
 }
