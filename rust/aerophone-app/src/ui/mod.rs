@@ -1398,7 +1398,7 @@ impl App {
                         }
                         Conn::Failed(e) => {
                             let headline = if e.starts_with("no MIDI") {
-                                "The Aerophone isn't showing up. Is it switched on and connected by USB?"
+                                "The Aerophone isn't showing up. Is it switched on and connected by USB or Bluetooth?"
                             } else {
                                 "The Aerophone didn't answer."
                             };
