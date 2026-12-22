@@ -1082,9 +1082,6 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             if r.changed() {
                 ed.rename_tone(part, &name);
             }
-            if !narrow {
-                ui.label(RichText::new(ed.tone_label(part)).color(pal.weak));
-            }
             let layout = if narrow {
                 Layout::left_to_right(Align::Center)
             } else {
@@ -1128,6 +1125,16 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                     .clicked()
                 {
                     super::files::open(super::files::Open::Tone(part));
+                }
+                // The tone's number and bank in what's left between the name
+                // and the buttons, shortened if need be.
+                if !narrow {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(ed.tone_label(part)).color(pal.weak))
+                                .truncate(),
+                        );
+                    });
                 }
             });
         });
