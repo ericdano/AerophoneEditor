@@ -5,7 +5,7 @@ A scene and tone editor for the Roland Aerophone Pro AE-30 and Aerophone AE-20 (
 Copyright © 2027 Eric Dannewitz. If you find it useful, you can [buy me a coffee](https://buymeacoffee.com/ericdannewitz).
 
 ## Features
-- **Live:** a performance screen with the scene's name, big knobs for reverb, chorus, delay and Color (the insert effect) with a type menu under each, and sliders for level and dark/bright. On the right, named setlists hold your scenes for each gig (create, rename, switch and delete them from the setlist menu; Select lets you tick entries to remove, or clear a whole setlist); click an entry, or use the arrow keys or Page Up/Down (most page-turner pedals send these), to switch. Each entry keeps its own copy of the scene, including tweaks you make while it plays. Nothing is stored until you pick an edited entry again: it is then saved in an empty user scene, counting down from U12-50 (only slots named INIT SCENE are used), so later picks are instant. A setlist made on one instrument also works on another: an entry whose scene isn't in the same slot there plays from its own copy.
+- **Live:** a performance screen with the scene's name, big knobs for reverb, chorus, delay and Color (the insert effect) with a type menu under each, and sliders for level and dark/bright. On the right, named setlists hold your scenes for each gig (create, rename, switch and delete them from the setlist menu; Select lets you tick entries to remove, or clear a whole setlist); click an entry, or use the arrow keys or Page Up/Down (most page-turner pedals send these), to switch. Each entry keeps its own copy of the scene, including tweaks you make while it plays. Nothing is stored until you pick an edited entry again: it is then saved in an empty user scene, counting down from U12-50 (only slots named INIT SCENE are used), so later picks are instant. A setlist made on one instrument also works on another: an entry whose scene isn't in the same slot there plays from its own copy. **Export Setlist…** saves a setlist (song names and scene copies included) as one `.aesetlist` file and **Import Setlist…** adds it on another computer or device.
 
   <img src="docs/images/live.png" width="70%">
   
@@ -38,6 +38,7 @@ Copyright © 2027 Eric Dannewitz. If you find it useful, you can [buy me a coffe
   - saving to a user scene or user tone
   - import and export of `.syx` scene files
   - import of ZENOLOGY tones (`.svz` and `.bin`) and export as `.svz`; Save Tone… stores an imported tone in a user tone
+  - **Export Tones to ZENOLOGY…:** up to 128 user tones in one ZENOLOGY tone bank (`.bin`), read from the instrument or (**Convert Backup Tones to ZENOLOGY…**) taken from a backup file without it
   - a backup of user scenes, user tones and System settings to a single `.syx` file, and restoring any of them with every scene, tone and setting read back and checked (user tones are read and checked through Part 1, which is put back as it was afterwards)
 - **Live feedback:** breath and pitch bend meters, the playing note, and edits made on the AE-30's panel appear in the editor.
 - **Mac and Windows:** a native menu bar and unified title bar on macOS, and a menu in the window on Windows. Preferences cover theme, accent colour, corners, interface size and knob speed.

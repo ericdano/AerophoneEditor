@@ -90,6 +90,10 @@ pub struct Backup {
     /// Also back up the user tones / System settings (read before the scenes).
     pub tones: bool,
     pub system: bool,
+    /// The tones to read (None: the named ones).
+    tone_slots: Option<Vec<u16>>,
+    /// A ZENOLOGY tone bank instead of a `.syx` backup.
+    pub zenology: bool,
     phase: Phase,
     tone_images: Vec<(u16, Image)>,
     /// Tones that couldn't be read, and why.
@@ -145,7 +149,13 @@ pub struct BackupWhat {
     pub scenes: Vec<u16>,
     /// The user tones with names (all 512 if the names can't be read).
     pub tones: bool,
+    /// Instead, exactly these user tones (0-based), named or not.
+    pub tone_slots: Option<Vec<u16>>,
     pub system: bool,
+    /// Write the tones as a ZENOLOGY `.bin` bank (at most
+    /// [`svz::BANK_TONES`]; scenes and System aren't read) instead of a
+    /// `.syx` backup.
+    pub zenology: bool,
 }
 
 /// What to restore, from a backup file.
@@ -1676,7 +1686,18 @@ impl Editor {
 
     /// Back up System settings, user tones and user scenes (as chosen) to
     /// one `.syx` file.
-    pub fn start_backup_with(&mut self, path: std::path::PathBuf, what: BackupWhat) {
+    pub fn start_backup_with(&mut self, path: std::path::PathBuf, mut what: BackupWhat) {
+        if what.zenology {
+            what.scenes.clear();
+            what.system = false;
+            what.tones = true;
+            if let Some(t) = &mut what.tone_slots {
+                t.truncate(svz::BANK_TONES);
+            }
+        }
+        if what.tone_slots.as_ref().is_some_and(Vec::is_empty) {
+            what.tones = false;
+        }
         if what.scenes.is_empty() && !what.tones && !what.system {
             return self.warn("Nothing to back up.");
         }
@@ -1688,6 +1709,8 @@ impl Editor {
             want: what.scenes,
             tones: what.tones,
             system: what.system,
+            tone_slots: what.tone_slots,
+            zenology: what.zenology,
             phase: Phase::System,
             tone_images: Vec::new(),
             tone_failed: Vec::new(),
@@ -1714,7 +1737,8 @@ impl Editor {
         }
         if b.phase == Phase::Tones {
             if b.tones {
-                return self.start_tone_backup();
+                let slots = b.tone_slots.clone();
+                return self.start_tone_backup(slots);
             }
             b.phase = Phase::Scenes;
         }
@@ -1736,8 +1760,9 @@ impl Editor {
     fn backup_tones_done(&mut self, job: ToneJob) {
         let Some(b) = &mut self.backup else { return };
         if job.cancelled || b.cancelled {
+            let what = if b.zenology { "Export" } else { "Backup" };
             self.backup = None;
-            return self.tell("Backup cancelled");
+            return self.tell(format!("{what} cancelled"));
         }
         b.tone_images = job.got;
         b.tone_failed = job.failed;
@@ -1865,6 +1890,9 @@ impl Editor {
 
     fn finish_backup(&mut self) {
         let Some(b) = self.backup.take() else { return };
+        if b.zenology {
+            return self.finish_zenology(b);
+        }
         let mut scenes = Vec::new();
         for &n in &b.want {
             if let Some(img) = &b.images[usize::from(n)] {
@@ -1934,6 +1962,74 @@ impl Editor {
             Err(e) => self.warn(format!("Couldn't write {}: {e}", b.path.display())),
         }
     }
+
+    /// A tone backup for ZENOLOGY: write the tones read as a `.bin` bank.
+    fn finish_zenology(&mut self, b: Backup) {
+        if let Some(why) = &b.tone_note {
+            return self.warn(format!("No tones were exported: {why}"));
+        }
+        if b.tone_images.is_empty() {
+            return self.warn("No tones were exported: none could be read.");
+        }
+        let tones: Vec<&Image> = b.tone_images.iter().map(|(_, t)| t).collect();
+        let n = tones.len();
+        let mut msg = format!(
+            "Exported {} for ZENOLOGY to {}",
+            plural(n, "user tone"),
+            b.path.display()
+        );
+        if let Some((slot, why)) = b.tone_failed.first() {
+            msg += &format!(
+                ", but {} couldn't be read (first: user tone {}, {why})",
+                plural(b.tone_failed.len(), "tone"),
+                slot + 1
+            );
+        }
+        let ok = b.tone_failed.is_empty();
+        if self.write_file(&b.path, &svz::write_bank(&tones), msg.clone()) && !ok {
+            self.warn(msg);
+        }
+    }
+
+    /// Write user tones from a backup file (slot, tone) as a ZENOLOGY
+    /// `.bin` bank, without the instrument. At most [`svz::BANK_TONES`].
+    pub fn export_zenology(&mut self, path: &Path, tones: &[(u16, Image)]) {
+        let tones: Vec<&Image> = tones
+            .iter()
+            .map(|(_, t)| t)
+            .filter(|t| t.is_loaded())
+            .take(svz::BANK_TONES)
+            .collect();
+        if tones.is_empty() {
+            return self.warn("There are no complete tones to export.");
+        }
+        let msg = format!(
+            "Exported {} for ZENOLOGY to {}",
+            plural(tones.len(), "user tone"),
+            path.display()
+        );
+        self.write_file(path, &svz::write_bank(&tones), msg);
+    }
+
+    /// Write an exported file and say `done`, or why it failed. Returns
+    /// whether it was written.
+    pub(crate) fn write_file(&mut self, path: &Path, bytes: &[u8], done: String) -> bool {
+        match std::fs::write(path, bytes) {
+            Ok(()) => {
+                self.tell(done);
+                true
+            }
+            Err(e) => {
+                self.warn(format!("Couldn't write {}: {e}", path.display()));
+                false
+            }
+        }
+    }
+}
+
+/// "1 tone", "2 tones".
+fn plural(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Estimated time left once `min` items are done.

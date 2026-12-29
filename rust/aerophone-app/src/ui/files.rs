@@ -1,4 +1,5 @@
-//! Open/save dialogs for .syx scene files and .svz tone files (rfd).
+//! Open/save dialogs for .syx scene files, .svz tone files, setlist files
+//! and ZENOLOGY tone banks (rfd).
 //!
 //! Opening goes through a small queue ([`open`], then [`take_opened`] each
 //! frame), so the app handles a picked file the same way whether the
@@ -20,13 +21,18 @@ pub enum Open {
     Restore,
     /// A .svz tone onto this part.
     Tone(u8),
+    /// A setlist file, added as a new setlist.
+    Setlist,
+    /// A .syx backup whose user tones go into a ZENOLOGY tone bank.
+    ToneBackup,
 }
 
 impl Open {
     fn filter(self) -> (&'static str, &'static [&'static str]) {
         match self {
             Open::Tone(_) => TONE_IN,
-            _ => SYX,
+            Open::Setlist => SETLIST,
+            Open::Import | Open::Restore | Open::ToneBackup => SYX,
         }
     }
 }
@@ -35,6 +41,8 @@ const SYX: (&str, &[&str]) = ("SysEx", &["syx"]);
 const SVZ: (&str, &[&str]) = ("ZEN-Core tone", &["svz"]);
 /// Tones to import: .svz, or a ZENOLOGY .bin export.
 const TONE_IN: (&str, &[&str]) = ("ZEN-Core tone", &["svz", "bin"]);
+const SETLIST: (&str, &[&str]) = ("Setlist", &[aerophone_core::setlist::EXT]);
+const ZENOLOGY: (&str, &[&str]) = ("ZENOLOGY tone bank", &["bin"]);
 
 /// Files picked to open, waiting for the app.
 static OPENED: Mutex<Vec<(Open, PathBuf)>> = Mutex::new(Vec::new());
@@ -80,4 +88,14 @@ pub fn save_syx(name: &str) -> Option<PathBuf> {
 /// Ask where to save a .svz tone file, suggesting `name`.
 pub fn save_svz(name: &str) -> Option<PathBuf> {
     save_as(name, SVZ)
+}
+
+/// Ask where to save a setlist file, suggesting `name`.
+pub fn save_setlist(name: &str) -> Option<PathBuf> {
+    save_as(name, SETLIST)
+}
+
+/// Ask where to save a ZENOLOGY tone bank (.bin), suggesting `name`.
+pub fn save_zenology(name: &str) -> Option<PathBuf> {
+    save_as(name, ZENOLOGY)
 }

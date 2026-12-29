@@ -9,6 +9,7 @@ pub mod params;
 pub mod read;
 pub mod scene;
 pub mod session;
+pub mod setlist;
 pub mod sim;
 pub mod svz;
 pub mod sysex;

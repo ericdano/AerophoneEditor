@@ -12,11 +12,12 @@
 //! overwritten. Edits made while an entry plays are copied back into it
 //! (nothing is stored until the entry is picked again).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aerophone_core::image::{Area, Image};
 use aerophone_core::scene::SceneRef;
+use aerophone_core::setlist::{self, FileEntry, SetlistFile};
 use aerophone_core::syx;
 
 use super::{Editor, SETTLE, TAG_SCENE};
@@ -279,7 +280,128 @@ impl Playlist {
     }
 }
 
+impl Playlist {
+    /// Setlist `l` as a setlist file holds it.
+    pub fn to_file(&self, l: usize) -> Option<SetlistFile> {
+        let list = self.lists.get(l)?;
+        Some(SetlistFile {
+            name: list.name.clone(),
+            entries: list
+                .entries
+                .iter()
+                .map(|e| FileEntry {
+                    scene: e.scene.clone(),
+                    source: e.source,
+                    changed: e.changed,
+                    song: e.song.clone(),
+                })
+                .collect(),
+        })
+    }
+
+    /// Add a setlist read from a file (named `fallback` if it has no name;
+    /// a name already taken gets a number) and show it. Its entries have
+    /// no reserved user scenes yet: they get one when played, as any
+    /// entry. Returns the name it got.
+    pub fn add_from_file(&mut self, file: SetlistFile, fallback: &str) -> String {
+        let base = match file.name.trim() {
+            "" => fallback.trim().to_string(),
+            n => n.to_string(),
+        };
+        let base = if base.is_empty() {
+            "Imported setlist".to_string()
+        } else {
+            base
+        };
+        let taken = |n: &str| self.lists.iter().any(|l| l.name == n);
+        let mut name = base.clone();
+        let mut k = 2;
+        while taken(&name) {
+            name = format!("{base} ({k})");
+            k += 1;
+        }
+        self.lists.push(Setlist {
+            name: name.clone(),
+            entries: file
+                .entries
+                .into_iter()
+                .map(|e| Entry {
+                    scene: e.scene,
+                    changed: e.changed || e.source.is_none(),
+                    source: e.source,
+                    slot: None,
+                    stored: false,
+                    song: e.song,
+                })
+                .collect(),
+        });
+        self.current = self.lists.len() - 1;
+        self.active = None;
+        name
+    }
+}
+
 impl Editor {
+    /// Save the setlist shown to a setlist file (see
+    /// `aerophone_core::setlist`).
+    pub fn setlist_export(&mut self, path: &Path) {
+        self.playlist_capture(false);
+        let Some(file) = self.playlist.to_file(self.playlist.current) else {
+            return;
+        };
+        let n = file.entries.len();
+        let bytes = setlist::write(&file, self.session.device);
+        self.write_file(
+            path,
+            &bytes,
+            format!(
+                "Exported setlist \"{}\" ({n} entr{}) to {}",
+                file.name,
+                if n == 1 { "y" } else { "ies" },
+                path.display()
+            ),
+        );
+    }
+
+    /// Add the setlist in a setlist file as a new setlist and show it.
+    pub fn setlist_import(&mut self, path: &Path) {
+        let read = match std::fs::read(path) {
+            Ok(b) => setlist::read(&b),
+            Err(e) => return self.warn(format!("Couldn't read {}: {e}", path.display())),
+        };
+        let read = match read {
+            Ok(r) => r,
+            Err(e) => return self.warn(e),
+        };
+        self.playlist_capture(false);
+        let n = read.list.entries.len();
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name = self.playlist.add_from_file(read.list, &stem);
+        self.save_playlist();
+        let entries = format!("{n} entr{}", if n == 1 { "y" } else { "ies" });
+        let msg = format!("Imported setlist \"{name}\" ({entries})");
+        if read.damaged > 0 {
+            self.warn(format!(
+                "{msg}; {} damaged entr{} left out",
+                read.damaged,
+                if read.damaged == 1 {
+                    "y was"
+                } else {
+                    "ies were"
+                }
+            ));
+        } else if read.cut_short {
+            self.warn(format!(
+                "{msg}; the file ends early, so entries may be missing"
+            ));
+        } else {
+            self.tell(msg);
+        }
+    }
+
     fn save_playlist(&mut self) {
         if let Err(e) = self.playlist.save(self.session.device) {
             self.warn(e);
@@ -878,6 +1000,100 @@ mod tests {
         ed.setlist_delete(1);
         ed.setlist_delete(0);
         assert_eq!(ed.playlist.lists.len(), 1, "always one setlist");
+    }
+
+    #[test]
+    fn setlist_file_round_trip_adds_a_new_setlist() {
+        let mut ed = editor();
+        ed.playlist.lists[0].name = "Friday gig".into();
+        ed.playlist.entries_mut().push(Entry {
+            scene: scene("Solo"),
+            source: Some((85, 0, 0)),
+            slot: Some((599, "Solo".into())),
+            changed: true,
+            stored: true,
+            song: "Autumn Leaves".into(),
+        });
+        ed.playlist.entries_mut().push(Entry {
+            scene: scene("Pad"),
+            source: Some((87, 64, 3)),
+            slot: None,
+            changed: false,
+            stored: false,
+            song: String::new(),
+        });
+        ed.user_names[599] = "Solo".into();
+        ed.playlist.spare.push((598, "Old".into()));
+        let file = ed.playlist.to_file(0).unwrap();
+        let bytes = setlist::write(&file, 0x10);
+        let read = setlist::read(&bytes).unwrap().list;
+        // Same name: the copy gets a number; it's shown, nothing plays.
+        let name = ed.playlist.add_from_file(read.clone(), "file");
+        assert_eq!(name, "Friday gig (2)");
+        assert_eq!(ed.playlist.add_from_file(read, "file"), "Friday gig (3)");
+        assert_eq!(ed.playlist.lists.len(), 3);
+        assert_eq!(ed.playlist.current, 2);
+        assert_eq!(ed.playlist.active, None);
+        let e = &ed.playlist.entries()[0];
+        assert_eq!(
+            (e.name(), e.song.as_str()),
+            ("Solo".into(), "Autumn Leaves")
+        );
+        assert_eq!(e.source, Some((85, 0, 0)));
+        assert!(e.changed);
+        // No reserved slots come with it; the others' stay as they were.
+        assert!(ed
+            .playlist
+            .entries()
+            .iter()
+            .all(|e| e.slot.is_none() && !e.stored));
+        assert_eq!(
+            ed.playlist.lists[0].entries[0].slot,
+            Some((599, "Solo".into()))
+        );
+        assert_eq!(ed.playlist.spare, [(598, "Old".into())]);
+        assert!(!ed.playlist.entries()[1].changed);
+        assert_eq!(ed.playlist.entries()[1].source, Some((87, 64, 3)));
+        // Played, the edited entry reserves a slot of its own as usual
+        // (598 is spare but holds someone else's scene now).
+        ed.playlist_play(0);
+        assert_eq!(ed.playlist.entries()[0].slot, Some((597, "Solo".into())));
+        assert_eq!(
+            ed.playlist.lists[0].entries[0].slot,
+            Some((599, "Solo".into()))
+        );
+        // A file without a name is named after the file.
+        let unnamed = SetlistFile::default();
+        assert_eq!(ed.playlist.add_from_file(unnamed, "Gig"), "Gig");
+    }
+
+    #[test]
+    fn exports_and_imports_through_a_file() {
+        let mut ed = editor();
+        ed.playlist.entries_mut().push(Entry {
+            scene: scene("Solo"),
+            source: None,
+            slot: None,
+            changed: true,
+            stored: false,
+            song: "Blue Bossa".into(),
+        });
+        let path = std::env::temp_dir().join(format!(
+            "ae30-setlist-test-{}.{}",
+            std::process::id(),
+            setlist::EXT
+        ));
+        ed.setlist_export(&path);
+        ed.setlist_import(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(ed.playlist.lists.len(), 2);
+        assert_eq!(ed.playlist.list_name(), "Setlist 1 (2)");
+        assert_eq!(ed.playlist.entries()[0].title(), "Blue Bossa");
+        assert!(ed.status.as_ref().is_some_and(|s| !s.2), "{:?}", ed.status);
+        // Not a setlist: nothing added, a warning.
+        ed.setlist_import(Path::new("Cargo.toml"));
+        assert_eq!(ed.playlist.lists.len(), 2);
+        assert!(ed.status.as_ref().is_some_and(|s| s.2));
     }
 
     #[test]

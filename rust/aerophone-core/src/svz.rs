@@ -18,6 +18,13 @@
 //! parameters (Velocity Control, PMT Level Curve, Portamento Curve Type)
 //! have no known place: export keeps the template's values for them, and
 //! import leaves the instrument's.
+//!
+//! ZENOLOGY's `.bin` tone export is a bank of 128 tones (see [`write_bank`]
+//! and `bank_tones`); the unused slots hold ZENOLOGY's "INITIAL TONE"
+//! (`data/zenology_blank_slot.bin`, taken from a ZENOLOGY export), and
+//! tones written into a bank are based on it rather than on the `.svz`
+//! template, so what the AE-30 has no parameters for gets ZENOLOGY's
+//! defaults.
 
 use std::sync::OnceLock;
 
@@ -121,12 +128,15 @@ fn section(secs: &[Section], tag: &[u8; 4]) -> Option<Section> {
     secs.iter().find(|s| &s.tag == tag).copied()
 }
 
-/// The first tone in a ZEN-Core file and how many tones it holds: a `.svz`
-/// (its `PATa` records) or a ZENOLOGY `.bin` (a bank in an `EXTa` block).
-fn tone_record(b: &[u8]) -> Result<(Vec<u8>, usize), String> {
+/// The tone records in a ZEN-Core file: a `.svz` (its first `PATa`
+/// record, and how many it holds) or a ZENOLOGY `.bin` (every tone of the
+/// bank in an `EXTa` block).
+fn tone_records(b: &[u8]) -> Result<(Vec<Vec<u8>>, usize), String> {
     let secs = sections(b)?;
     if let Some(ext) = section(&secs, b"EXTa") {
-        return bank_tone(b, ext);
+        let tones = bank_tones(b, ext)?;
+        let n = tones.len();
+        return Ok((tones, n));
     }
     let pat = section(&secs, b"PATa").ok_or("the file has no tone in it")?;
     if pat.count == 0 || pat.unit < map().record_size {
@@ -138,18 +148,33 @@ fn tone_record(b: &[u8]) -> Result<(Vec<u8>, usize), String> {
             return Err("the tone in the file is damaged (checksum)".into());
         }
     }
-    Ok((rec.to_vec(), pat.count))
+    Ok((vec![rec.to_vec()], pat.count))
+}
+
+/// The first tone in a ZEN-Core file and how many tones it holds.
+fn tone_record(b: &[u8]) -> Result<(Vec<u8>, usize), String> {
+    let (mut recs, count) = tone_records(b)?;
+    Ok((recs.swap_remove(0), count))
 }
 
 /// The name ZENOLOGY gives the unused slots of a bank.
 const BLANK: &[u8] = b"INITIAL TONE    ";
+/// An unused slot of a ZENOLOGY bank, as ZENOLOGY writes it (16-byte
+/// prefix, the INITIAL TONE record, the rest of the slot).
+const BLANK_SLOT: &[u8] = include_bytes!("../data/zenology_blank_slot.bin");
+/// How many tones a ZENOLOGY `.bin` bank holds.
+pub const BANK_TONES: usize = 128;
+/// The bank's header after its `SVDx` magic: header size, slot size, slot
+/// count, then 2 and zeros (as ZENOLOGY writes it).
+const BANK_HEAD: [u32; 7] = [32, BLANK_SLOT.len() as u32, BANK_TONES as u32, 2, 0, 0, 0];
 
 /// A ZENOLOGY `.bin` export: an `EXTa` block whose one chunk is
 /// `RC001` + flag + u32 size + padding to 0x20, then a zlib stream of an
 /// `SVDx` bank: a 32-byte header (magic, header size, slot size, slot
 /// count) and slots of a 16-byte prefix followed by the tone record. An
-/// exported tone sits in a bank of 128 whose other slots are blank.
-fn bank_tone(b: &[u8], ext: Section) -> Result<(Vec<u8>, usize), String> {
+/// exported tone sits in a bank of 128 whose other slots are blank. The
+/// block's entry ends with the CRC-32 of the zlib stream (not checked here).
+fn bank_tones(b: &[u8], ext: Section) -> Result<Vec<Vec<u8>>, String> {
     let bad = || "the ZENOLOGY file isn't in a known form".to_string();
     let chunk = ext.off + u32_at(b, ext.off + 16 + 4).ok_or_else(bad)?;
     let zipped = b.get(chunk + 0x20..).ok_or_else(bad)?;
@@ -165,12 +190,68 @@ fn bank_tone(b: &[u8], ext: Section) -> Result<(Vec<u8>, usize), String> {
     if size < 16 + need {
         return Err(bad());
     }
-    let tones: Vec<&[u8]> = (0..count)
+    let tones: Vec<Vec<u8>> = (0..count)
         .filter_map(|k| bank.get(head + k * size + 16..head + k * size + 16 + need))
         .filter(|t| &t[..16] != BLANK)
+        .map(<[u8]>::to_vec)
         .collect();
-    let first = tones.first().ok_or("the ZENOLOGY file holds no tone")?;
-    Ok((first.to_vec(), tones.len()))
+    if tones.is_empty() {
+        return Err("the ZENOLOGY file holds no tone".into());
+    }
+    Ok(tones)
+}
+
+/// A ZENOLOGY `.bin` tone bank holding `tones` (loaded tone images) in its
+/// first slots, the rest blank, as ZENOLOGY's own export writes it; it
+/// imports in ZENOLOGY (and other ZEN-Core instruments) as a bank. Only the
+/// first [`BANK_TONES`] tones fit; any more are left out.
+pub fn write_bank(tones: &[&Image]) -> Vec<u8> {
+    let mut bank = b"SVDx".to_vec();
+    for v in BANK_HEAD {
+        bank.extend(v.to_le_bytes());
+    }
+    for k in 0..BANK_TONES {
+        let start = bank.len();
+        bank.extend_from_slice(BLANK_SLOT);
+        if let Some(tone) = tones.get(k) {
+            // On ZENOLOGY's INITIAL TONE: what the AE-30 has no
+            // parameters for gets ZENOLOGY's defaults.
+            let rec = record(&BLANK_SLOT[16..16 + map().record_size], tone);
+            bank[start + 16..start + 16 + rec.len()].copy_from_slice(&rec);
+        }
+    }
+    let zipped = miniz_oxide::deflate::compress_to_vec_zlib(&bank, 6);
+    let mut chunk = b"RC001\x01\0\0".to_vec();
+    chunk.extend((bank.len() as u32).to_le_bytes());
+    chunk.resize(0x20, 0);
+    let chunk_len = (chunk.len() + zipped.len()) as u32;
+    let mut f = b"SVZa\x01\0RC001\x01\0\0\0\0".to_vec();
+    // The table: one entry (tag, platform, offset, size).
+    f.extend(b"EXTaZCOR");
+    f.extend(32u32.to_le_bytes());
+    f.extend((32 + chunk_len).to_le_bytes());
+    // The block: (count, unit, data offset, 0), then its one chunk
+    // (count, offset, size, CRC-32 of the zlib stream).
+    for v in [1u32, 0, 32, 0, 1, 32, chunk_len, crc32(&zipped)] {
+        f.extend(v.to_le_bytes());
+    }
+    f.extend(chunk);
+    f.extend(zipped);
+    f
+}
+
+/// Every tone in a ZEN-Core file (a `.svz` or a ZENOLOGY `.bin` bank), each
+/// read into a blank Temporary Tone 1 image (see [`read_into`]).
+pub fn read_all(b: &[u8]) -> Result<Vec<Image>, String> {
+    let (recs, _) = tone_records(b)?;
+    Ok(recs
+        .iter()
+        .map(|rec| {
+            let mut img = blank_tone(1);
+            set_from_record(&mut img, rec);
+            img
+        })
+        .collect())
 }
 
 fn read_field(rec: &[u8], pos: usize, w: usize, signed: bool) -> i32 {
@@ -215,7 +296,12 @@ pub fn tone_name(b: &[u8]) -> Result<String, String> {
 /// tone's name and how many tones the file holds.
 pub fn read_into(tone: &mut Image, b: &[u8]) -> Result<(String, usize), String> {
     let (rec, count) = tone_record(b)?;
-    let rec = rec.as_slice();
+    set_from_record(tone, &rec);
+    Ok((crate::image::ascii(&rec[..16]), count))
+}
+
+/// Set the parameters of `tone` that the tone record has a place for.
+fn set_from_record(tone: &mut Image, rec: &[u8]) {
     for f in &map().fields {
         let Some(i) = tone.index(&f.block) else {
             continue;
@@ -233,15 +319,12 @@ pub fn read_into(tone: &mut Image, b: &[u8]) -> Result<(String, usize), String> 
             tone.set(i, p, v);
         }
     }
-    Ok((crate::image::ascii(&rec[..16]), count))
 }
 
-/// A `.svz` file holding `tone` (a loaded tone image).
-pub fn write(tone: &Image) -> Vec<u8> {
-    let mut out = TEMPLATE.to_vec();
-    let secs = sections(&out).expect("template");
-    let pat = section(&secs, b"PATa").expect("template PATa");
-    let mut rec = out[pat.record(0)].to_vec();
+/// `base` (a tone record) with the values of `tone` (a loaded tone image)
+/// in it.
+fn record(base: &[u8], tone: &Image) -> Vec<u8> {
+    let mut rec = base.to_vec();
     for f in &map().fields {
         let Some(b) = tone.block(&f.block) else {
             continue;
@@ -260,6 +343,15 @@ pub fn write(tone: &Image) -> Vec<u8> {
             }
         }
     }
+    rec
+}
+
+/// A `.svz` file holding `tone` (a loaded tone image).
+pub fn write(tone: &Image) -> Vec<u8> {
+    let mut out = TEMPLATE.to_vec();
+    let secs = sections(&out).expect("template");
+    let pat = section(&secs, b"PATa").expect("template PATa");
+    let rec = record(&TEMPLATE[pat.record(0)], tone);
     // PATa holds the tone; MDLa holds it again, followed by its own bytes.
     for s in &secs {
         if &s.tag == b"PATa" || &s.tag == b"MDLa" {
@@ -417,6 +509,107 @@ mod tests {
         // A bank of blank slots only has no tone to import.
         let empty = zenology_bin(BLANK, 4);
         assert!(tone_name(&empty).is_err());
+    }
+
+    /// `n` different tones: named, with a cutoff and an MFX value each.
+    fn tones(n: usize) -> Vec<Image> {
+        (0..n)
+            .map(|k| {
+                let mut img = blank_tone(1);
+                read_into(&mut img, TEMPLATE).unwrap();
+                let i = img.index("PCMEX_common").unwrap();
+                img.set_bytes(i, 0, &crate::image::name_bytes(&format!("Tone {k}")));
+                let i = img.index("PCMEX_ptl_1").unwrap();
+                let p = img.blocks[i].table.named("TVF Cutoff Frequency").unwrap();
+                img.set(i, p, 100 + k as i32);
+                img
+            })
+            .collect()
+    }
+
+    #[test]
+    fn writes_a_zenology_bank() {
+        let tones = tones(5);
+        let refs: Vec<&Image> = tones.iter().collect();
+        let file = write_bank(&refs);
+        let back = read_all(&file).unwrap();
+        assert_eq!(back.len(), 5);
+        for (k, (a, b)) in tones.iter().zip(&back).enumerate() {
+            assert_eq!(b.scene_name().unwrap(), format!("Tone {k}"));
+            assert_eq!(
+                value(b, "PCMEX_ptl_1", "TVF Cutoff Frequency"),
+                100 + k as i32
+            );
+            // Every parameter with a place in the record comes back.
+            assert_eq!(write(a), write(b));
+        }
+        // The single-tone reader sees the first and the count.
+        let mut img = blank_tone(2);
+        assert_eq!(read_into(&mut img, &file).unwrap(), ("Tone 0".into(), 5));
+        // The block's CRC-32 is that of the zlib stream; sizes add up.
+        let secs = sections(&file).unwrap();
+        let ext = section(&secs, b"EXTa").unwrap();
+        let size = u32_at(&file, 16 + 12).unwrap();
+        assert_eq!(32 + size, file.len());
+        let chunk_len = u32_at(&file, ext.off + 16 + 8).unwrap();
+        assert_eq!(ext.off + 32 + chunk_len, file.len());
+        let crc = u32_at(&file, ext.off + 16 + 12).unwrap();
+        assert_eq!(crc, crc32(&file[ext.off + 32 + 0x20..]) as usize);
+        let bank = miniz_oxide::inflate::decompress_to_vec_zlib(&file[ext.off + 64..]).unwrap();
+        assert_eq!(u32_at(&file, ext.off + 32 + 8), Some(bank.len()));
+        assert_eq!(bank.len(), 32 + BANK_TONES * BLANK_SLOT.len());
+        // Unused slots are ZENOLOGY's blank ones.
+        assert_eq!(&bank[bank.len() - BLANK_SLOT.len()..], BLANK_SLOT);
+    }
+
+    #[test]
+    fn a_bank_holds_128_tones() {
+        let tones = tones(130);
+        let refs: Vec<&Image> = tones.iter().collect();
+        let back = read_all(&write_bank(&refs)).unwrap();
+        assert_eq!(back.len(), BANK_TONES);
+        assert_eq!(back[127].scene_name().unwrap(), "Tone 127");
+    }
+
+    /// Compare with a real ZENOLOGY export (`AE30_ZENOLOGY_BIN=file.bin
+    /// cargo test -p aerophone-core -- --ignored zenology_file`): the bank
+    /// written from its tone differs only in bytes no AE-30 parameter is
+    /// known for (2026-12-28, a one-tone export made in ZENOLOGY: 2 bytes
+    /// of the record at 0x94, and 2 in the rest of the slot).
+    #[test]
+    #[ignore]
+    fn matches_a_zenology_file() {
+        let path = std::env::var("AE30_ZENOLOGY_BIN").expect("AE30_ZENOLOGY_BIN");
+        let real = std::fs::read(path).unwrap();
+        let tones = read_all(&real).unwrap();
+        let refs: Vec<&Image> = tones.iter().collect();
+        let ours = write_bank(&refs);
+        assert_eq!(
+            ours[..64],
+            real[..64]
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| {
+                    // Sizes and CRC depend on the compression.
+                    if (28..32).contains(&i) || (56..64).contains(&i) {
+                        ours[i]
+                    } else {
+                        b
+                    }
+                })
+                .collect::<Vec<u8>>()[..]
+        );
+        let unzip = |f: &[u8]| miniz_oxide::inflate::decompress_to_vec_zlib(&f[96..]).unwrap();
+        let (a, b) = (unzip(&ours), unzip(&real));
+        assert_eq!(a.len(), b.len());
+        let diff: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
+        eprintln!(
+            "{} bytes differ: {:?}",
+            diff.len(),
+            &diff[..diff.len().min(40)]
+        );
+        assert!(diff.len() <= 8);
+        assert_eq!(read_all(&ours).unwrap().len(), tones.len());
     }
 
     #[test]

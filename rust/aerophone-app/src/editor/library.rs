@@ -5,8 +5,9 @@
 //! borrows Part 1 of the Temporary Scene instead: it chooses user tone N for
 //! Part 1 (Scene Part tone bank MSB 71, LSB 8-11, PC), waits for the unit to
 //! load it into Part 1's Temporary Tone, and reads that.
-//! - Backup: every named tone (all 512 when the names can't be read), each
-//!   checked against its name in the tone list.
+//! - Backup: every named tone (all 512 when the names can't be read) or the
+//!   tones asked for (ZENOLOGY export), each checked against its name in the
+//!   tone list.
 //! - Restore: per tone, its data goes to Part 1's Temporary Tone, the tone
 //!   write command stores it in its slot, then the slot is chosen for Part 1
 //!   and read back to compare.
@@ -345,10 +346,10 @@ impl Editor {
 
     // ---- tones -------------------------------------------------------------
 
-    /// Back up user tones: the named ones, or all 512 when the names can't
-    /// be read on this link.
-    pub(super) fn start_tone_backup(&mut self) {
-        self.tone_job = Some(ToneJob::new(Mode::Backup, None, Vec::new()));
+    /// Back up user tones `slots`, or the named ones (all 512 when the names
+    /// can't be read on this link).
+    pub(super) fn start_tone_backup(&mut self, slots: Option<Vec<u16>>) {
+        self.tone_job = Some(ToneJob::new(Mode::Backup, slots, Vec::new()));
         self.claim_part1();
     }
 

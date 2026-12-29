@@ -27,6 +27,8 @@ pub struct NativeMenu {
     redo: MenuItem,
     backup: MenuItem,
     restore: MenuItem,
+    export_setlist: MenuItem,
+    zenology: MenuItem,
     connect: MenuItem,
     themes: Vec<(ThemeChoice, CheckMenuItem)>,
     tabs: Vec<(super::Tab, CheckMenuItem)>,
@@ -60,6 +62,14 @@ impl NativeMenu {
         let export = item("Export Scene…", Command::Export, key(Code::KeyE));
         let backup = item("Back Up…", Command::Backup, None);
         let restore = item("Restore Backup…", Command::Restore, None);
+        let import_setlist = item("Import Setlist…", Command::ImportSetlist, None);
+        let export_setlist = item("Export Setlist…", Command::ExportSetlist, None);
+        let zenology = item("Export Tones to ZENOLOGY…", Command::ExportZenology, None);
+        let convert = item(
+            "Convert Backup Tones to ZENOLOGY…",
+            Command::ConvertZenology,
+            None,
+        );
 
         let undo = item("Undo", Command::Undo, key(Code::KeyZ));
         let redo = item("Redo", Command::Redo, shift_key(Code::KeyZ));
@@ -125,6 +135,12 @@ impl NativeMenu {
             &backup,
             &restore,
             &sep(),
+            &import_setlist,
+            &export_setlist,
+            &sep(),
+            &zenology,
+            &convert,
+            &sep(),
             &PredefinedMenuItem::close_window(None),
         ]);
         let edit_menu = Submenu::new("Edit", true);
@@ -186,6 +202,8 @@ impl NativeMenu {
             redo,
             backup,
             restore,
+            export_setlist,
+            zenology,
             connect,
             themes,
             tabs,
@@ -221,6 +239,8 @@ impl NativeMenu {
         self.redo.set_enabled(s.can_redo);
         self.backup.set_enabled(s.online && !s.backing_up);
         self.restore.set_enabled(s.online && !s.backing_up);
+        self.export_setlist.set_enabled(s.setlist);
+        self.zenology.set_enabled(s.online && !s.backing_up);
         self.connect
             .set_text(if s.online { "Reconnect" } else { "Connect" });
         for (t, c) in &self.themes {

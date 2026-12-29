@@ -40,6 +40,9 @@ USAGE:
                                          (block, offset, name, value; tab-separated)
   aerophoneeditor tone-export PART FILE.svz     save a part's tone as a ZEN-Core .svz file
   aerophoneeditor tone-import PART FILE.svz     load a .svz tone onto a part (not stored)
+  aerophoneeditor tones-to-zenology BACKUP.syx FILE.bin [FIRST LAST]
+                                         write a backup's user tones (FIRST..LAST, 1-512)
+                                         as a ZENOLOGY tone bank (at most 128; offline)
   aerophoneeditor update [--install]            look for a newer release (macOS, Windows);
                                          --install puts it in place of this copy
 
@@ -72,6 +75,7 @@ pub fn run(cmd: &str, args: &[String], port: Option<&str>) -> Result<(), String>
         "tone-dump" => tone_dump(&hints, args),
         "tone-export" => tone_export(&hints, args),
         "tone-import" => tone_import(&hints, args),
+        "tones-to-zenology" => tones_to_zenology(args),
         "system-set" => system_set(port, args),
         "update" => crate::update::cli(args),
         _ => Err(format!("unknown command \"{cmd}\"\n\n{USAGE}")),
@@ -260,6 +264,52 @@ fn tone_export(hints: &[&str], args: &[String]) -> Result<(), String> {
         "Part {part}: \"{}\" saved to {file}",
         img.scene_name().unwrap_or_default()
     );
+    Ok(())
+}
+
+/// A backup's user tones as a ZENOLOGY bank (no instrument needed).
+fn tones_to_zenology(args: &[String]) -> Result<(), String> {
+    use aerophone_core::svz;
+    let usage = "usage: tones-to-zenology BACKUP.syx FILE.bin [FIRST LAST]";
+    let (Some(from), Some(to)) = (args.first(), args.get(1)) else {
+        return Err(usage.into());
+    };
+    let range = match (args.get(2), args.get(3)) {
+        (Some(a), Some(b)) => {
+            let n = |s: &String| s.parse::<u16>().map_err(|_| usage.to_string());
+            n(a)?.max(1) - 1..=n(b)?.max(1) - 1
+        }
+        _ => 0..=511,
+    };
+    let bytes = std::fs::read(from).map_err(|e| e.to_string())?;
+    let file = aerophone_core::syx::read_backup(&bytes);
+    let tones: Vec<&(u16, Image)> = file
+        .tones
+        .iter()
+        .filter(|(n, t)| range.contains(n) && t.is_loaded())
+        .collect();
+    if tones.is_empty() {
+        return Err(format!("{from} has no user tones in that range"));
+    }
+    let used: Vec<&Image> = tones.iter().take(svz::BANK_TONES).map(|(_, t)| t).collect();
+    std::fs::write(to, svz::write_bank(&used)).map_err(|e| e.to_string())?;
+    for (k, (n, t)) in tones.iter().take(svz::BANK_TONES).enumerate() {
+        println!(
+            "{:>3}  user tone {:>3}  {}",
+            k + 1,
+            n + 1,
+            t.scene_name().unwrap_or_default()
+        );
+    }
+    let n = used.len();
+    println!("{n} tone{} written to {to}", if n == 1 { "" } else { "s" });
+    if tones.len() > svz::BANK_TONES {
+        let next = tones[svz::BANK_TONES].0 + 1;
+        println!(
+            "{} more don't fit in one bank: run again with FIRST = {next}",
+            tones.len() - svz::BANK_TONES
+        );
+    }
     Ok(())
 }
 
@@ -611,6 +661,7 @@ fn backup(port: Option<&str>, args: &[String]) -> Result<(), String> {
                     scenes,
                     tones,
                     system,
+                    ..BackupWhat::default()
                 },
             );
             started = true;
@@ -1014,7 +1065,7 @@ fn model_name(m: aerophone_core::sysex::Model) -> &'static str {
 /// restore, and check that they came back and Part 1 is as it was.
 fn library_test(keep: Option<&String>) -> Result<(), String> {
     use crate::editor::{BackupWhat, Conn, Editor, RestoreWhat, Target};
-    use aerophone_core::syx;
+    use aerophone_core::{svz, syx};
     let mut ed = Editor::new();
     ed.connect_demo(None);
     let run = |ed: &mut Editor, what: &str, done: &dyn Fn(&Editor) -> bool| {
@@ -1082,6 +1133,7 @@ fn library_test(keep: Option<&String>) -> Result<(), String> {
         scenes: (0..8).collect(),
         tones: true,
         system: true,
+        ..BackupWhat::default()
     };
     ed.start_backup_with(file.clone(), what.clone());
     run(&mut ed, "backup", &|ed: &Editor| idle(ed))?;
@@ -1154,6 +1206,7 @@ fn library_test(keep: Option<&String>) -> Result<(), String> {
             scenes: Vec::new(),
             tones: true,
             system: true,
+            ..BackupWhat::default()
         },
     );
     run(&mut ed, "second backup", &|ed: &Editor| idle(ed))?;
@@ -1178,6 +1231,35 @@ fn library_test(keep: Option<&String>) -> Result<(), String> {
     {
         return Err("System settings differ after the restore".into());
     }
+    // The same tones as a ZENOLOGY bank, read from the unit: each must
+    // match the backup's (as far as the bank holds parameters).
+    let bin = dir.join("ae30-library-test.bin");
+    let slots: Vec<u16> = b.tones.iter().map(|(n, _)| *n).collect();
+    ed.start_backup_with(
+        bin.clone(),
+        BackupWhat {
+            tone_slots: Some(slots.clone()),
+            zenology: true,
+            ..BackupWhat::default()
+        },
+    );
+    run(&mut ed, "ZENOLOGY export", &|ed: &Editor| idle(ed))?;
+    println!("  {}", ed.status.as_ref().map_or("", |s| s.0.as_str()));
+    let bank = svz::read_all(&std::fs::read(&bin).map_err(|e| e.to_string())?)?;
+    let want = slots.len().min(svz::BANK_TONES);
+    if bank.len() != want {
+        return Err(format!(
+            "the ZENOLOGY bank holds {} tones, not {want}",
+            bank.len()
+        ));
+    }
+    for ((n, t), z) in b.tones.iter().zip(&bank) {
+        if svz::write(t) != svz::write(z) {
+            return Err(format!("user tone {} differs in the ZENOLOGY bank", n + 1));
+        }
+    }
+    check_part1(&mut ed, "ZENOLOGY export")?;
+    let _ = std::fs::remove_file(&bin);
     // Cancelling a tone backup puts Part 1 back too.
     ed.start_backup_with(
         file2.clone(),
@@ -1185,6 +1267,7 @@ fn library_test(keep: Option<&String>) -> Result<(), String> {
             scenes: Vec::new(),
             tones: true,
             system: false,
+            ..BackupWhat::default()
         },
     );
     run(&mut ed, "backup started", &|ed: &Editor| {

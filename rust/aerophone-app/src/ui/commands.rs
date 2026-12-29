@@ -50,6 +50,12 @@ pub enum Command {
     Export,
     Backup,
     Restore,
+    /// Add a setlist from a file / save the current one to a file.
+    ImportSetlist,
+    ExportSetlist,
+    /// User tones from the instrument / from a backup file, as a ZENOLOGY bank.
+    ExportZenology,
+    ConvertZenology,
     Undo,
     Redo,
     PrevScene,
@@ -111,6 +117,8 @@ pub struct MenuState {
     pub can_undo: bool,
     pub can_redo: bool,
     pub backing_up: bool,
+    /// The current setlist has entries.
+    pub setlist: bool,
     pub theme: ThemeChoice,
     pub tab: Tab,
 }
@@ -123,6 +131,7 @@ impl App {
             can_undo: !self.ed.undo.is_empty(),
             can_redo: !self.ed.redo.is_empty(),
             backing_up: self.ed.backup.is_some() || self.ed.restore.is_some(),
+            setlist: !self.ed.playlist.entries().is_empty(),
             theme: self.prefs.theme,
             tab: self.view.tab,
         }
@@ -151,6 +160,27 @@ impl App {
             }
             Command::Restore if self.ed.is_online() && !self.ed.library_busy() => {
                 super::files::open(super::files::Open::Restore);
+            }
+            Command::ImportSetlist => super::files::open(super::files::Open::Setlist),
+            Command::ExportSetlist if !self.ed.playlist.entries().is_empty() => {
+                let name = format!(
+                    "{}.{}",
+                    super::safe_file_name(self.ed.playlist.list_name()),
+                    aerophone_core::setlist::EXT
+                );
+                if let Some(path) = super::files::save_setlist(&name) {
+                    self.ed.setlist_export(&path);
+                }
+            }
+            Command::ExportZenology if self.ed.is_online() && !self.ed.library_busy() => {
+                // The dialog picks tones by their names.
+                if self.ed.user_tones.is_none() {
+                    self.ed.load_user_tones();
+                }
+                self.view.zenology = Some(super::ZenologyUi::new(None));
+            }
+            Command::ConvertZenology => {
+                super::files::open(super::files::Open::ToneBackup);
             }
             Command::Undo => self.ed.undo(),
             Command::Redo => self.ed.redo(),
@@ -204,7 +234,7 @@ impl App {
             }
             clicked
         };
-        let entries: [(bool, &str, Option<String>, Command); 10] = [
+        let entries: [(bool, &str, Option<String>, Command); 14] = [
             (
                 s.loaded,
                 "Save to User Scene…",
@@ -220,6 +250,20 @@ impl App {
                 None,
                 Command::Restore,
             ),
+            (true, "Import Setlist…", None, Command::ImportSetlist),
+            (s.setlist, "Export Setlist…", None, Command::ExportSetlist),
+            (
+                s.online && !s.backing_up,
+                "Export Tones to ZENOLOGY…",
+                None,
+                Command::ExportZenology,
+            ),
+            (
+                true,
+                "Convert Backup Tones to ZENOLOGY…",
+                None,
+                Command::ConvertZenology,
+            ),
             (s.can_undo, "Undo", key("Z"), Command::Undo),
             (s.can_redo, "Redo", key("Y"), Command::Redo),
             (s.loaded, "Previous Scene", key("["), Command::PrevScene),
@@ -227,7 +271,7 @@ impl App {
             (s.online, "Reload from Aerophone", key("R"), Command::Reload),
         ];
         for (i, (enabled, text, short, c)) in entries.into_iter().enumerate() {
-            if i == 5 || i == 7 {
+            if [5, 7, 9, 11].contains(&i) {
                 ui.separator();
             }
             if item(ui, enabled, text, short) {

@@ -101,6 +101,22 @@ pub struct RestoreUi {
     pub start: u16,
 }
 
+/// The Export Tones to ZENOLOGY dialog.
+pub struct ZenologyUi {
+    /// Tones from a backup file (its name, the tones), or None: the
+    /// instrument's user tones.
+    pub file: Option<(String, Vec<(u16, aerophone_core::Image)>)>,
+    /// User tones to export, first and last (0-based); None until the names
+    /// are known.
+    pub range: Option<(u16, u16)>,
+}
+
+impl ZenologyUi {
+    pub fn new(file: Option<(String, Vec<(u16, aerophone_core::Image)>)>) -> Self {
+        ZenologyUi { file, range: None }
+    }
+}
+
 pub struct SaveTone {
     pub part: u8,
     pub slot: u16,
@@ -131,6 +147,7 @@ pub struct View {
     pub backup_tones: bool,
     pub backup_system: bool,
     pub restore: Option<RestoreUi>,
+    pub zenology: Option<ZenologyUi>,
     pub about: bool,
     pub prefs: bool,
     /// The Software Update dialog.
@@ -182,6 +199,7 @@ impl Default for View {
             backup_tones: true,
             backup_system: true,
             restore: None,
+            zenology: None,
             about: false,
             prefs: false,
             update: false,
@@ -891,6 +909,7 @@ impl App {
         ui.add_space(8.0);
         // Setlist picker and its menu.
         let mut pick = None;
+        let mut run = None;
         ui.horizontal(|ui| {
             if !self.view.compact && ui.button("»").on_hover_text("Hide the setlist").clicked() {
                 self.set_live_panels(self.prefs.live_library, false);
@@ -905,6 +924,17 @@ impl App {
                         let pl = &self.ed.playlist;
                         self.view.pl_name = Some((Some(pl.current), pl.list_name().to_string()));
                     }
+                    ui.separator();
+                    if ui.button("Import setlist…").clicked() {
+                        run = Some(Command::ImportSetlist);
+                    }
+                    if ui
+                        .add_enabled(n > 0, egui::Button::new("Export setlist…"))
+                        .clicked()
+                    {
+                        run = Some(Command::ExportSetlist);
+                    }
+                    ui.separator();
                     ui.menu_button("Row size", |ui| {
                         for (s, label) in prefs::SetlistSize::ALL {
                             if ui
@@ -922,7 +952,7 @@ impl App {
                     }
                 })
                 .response
-                .on_hover_text("New, rename or delete setlists; row size");
+                .on_hover_text("New, rename, import, export or delete setlists; row size");
                 let pl = &self.ed.playlist;
                 ui.spacing_mut().combo_width = ui.available_width();
                 egui::ComboBox::from_id_salt("setlist")
@@ -939,6 +969,10 @@ impl App {
         });
         if let Some(i) = pick {
             self.ed.setlist_select(i);
+        }
+        if let Some(c) = run {
+            let ctx = ui.ctx().clone();
+            self.run_command(&ctx, c);
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -1305,7 +1339,12 @@ impl App {
                 ui.spinner();
             }
             let job = if let Some(p) = self.ed.backup_progress() {
-                Some(("Backup", p, self.ed.backup_eta(), true))
+                let what = if self.ed.backup.as_ref().is_some_and(|b| b.zenology) {
+                    "ZENOLOGY export"
+                } else {
+                    "Backup"
+                };
+                Some((what, p, self.ed.backup_eta(), true))
             } else {
                 self.ed
                     .restore_progress()
@@ -1580,8 +1619,37 @@ impl App {
                 files::Open::Import => self.ed.import_scene(&path),
                 files::Open::Restore => self.open_restore(&path),
                 files::Open::Tone(part) => self.ed.import_tone_svz(part, &path),
+                files::Open::Setlist => self.ed.setlist_import(&path),
+                files::Open::ToneBackup => self.open_tone_backup(&path),
             }
         }
+    }
+
+    /// Read a `.syx` backup and offer its user tones for ZENOLOGY.
+    pub fn open_tone_backup(&mut self, path: &std::path::Path) {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                return self
+                    .ed
+                    .warn(format!("Couldn't read {}: {e}", path.display()))
+            }
+        };
+        let tones: Vec<_> = aerophone_core::syx::read_backup(&bytes)
+            .tones
+            .into_iter()
+            .filter(|(_, t)| t.is_loaded())
+            .collect();
+        if tones.is_empty() {
+            return self.ed.warn(
+                "That file has no user tones in it (back up with User tones ticked to get them).",
+            );
+        }
+        let name = path
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.view.zenology = Some(ZenologyUi::new(Some((name, tones))));
     }
 
     pub fn open_restore(&mut self, path: &std::path::Path) {
@@ -1643,6 +1711,7 @@ impl App {
         };
         let mut close = false;
         let mut go = false;
+        let mut to_zenology = false;
         let dev = self.ed.device_name();
         // Where each selected scene would go.
         let targets: Vec<Option<u16>> = {
@@ -1911,6 +1980,15 @@ impl App {
                             .color(pal.weak),
                     };
                     ui.label(note.size(12.0));
+                    if ui
+                        .small_button("Export to ZENOLOGY…")
+                        .on_hover_text(
+                            "Save these tones as a ZENOLOGY tone bank (.bin) instead of restoring them",
+                        )
+                        .clicked()
+                    {
+                        to_zenology = true;
+                    }
                 });
                 ui.add_space(6.0);
             }
@@ -2001,6 +2079,9 @@ impl App {
                 system: if st.do_system { st.system } else { None },
                 from: st.model,
             });
+        } else if to_zenology {
+            let st = self.view.restore.take().unwrap();
+            self.view.zenology = Some(ZenologyUi::new(Some((st.file, st.tones))));
         } else if close {
             self.view.restore = None;
         }
@@ -2113,6 +2194,7 @@ impl App {
                 },
                 tones: self.view.backup_tones,
                 system: self.view.backup_system,
+                ..crate::editor::BackupWhat::default()
             };
             if let Some(path) = files::save_syx(&format!("{dev} backup.syx")) {
                 self.ed.start_backup_with(path, what);
@@ -2120,6 +2202,232 @@ impl App {
         }
         if close {
             self.view.backup_choice = false;
+        }
+    }
+
+    fn zenology_dialog(&mut self, ctx: &egui::Context) {
+        let Some(st) = &mut self.view.zenology else {
+            return;
+        };
+        let dev = self.ed.device_name();
+        const MAX: usize = aerophone_core::svz::BANK_TONES;
+        // The tones there are to choose from: (slot, name).
+        let available: Option<Vec<(u16, String)>> = match &st.file {
+            Some((_, tones)) => Some(
+                tones
+                    .iter()
+                    .map(|(n, t)| (*n, t.scene_name().unwrap_or_default()))
+                    .collect(),
+            ),
+            None if self.ed.tone_names_unknown => Some(
+                (0..aerophone_core::session::USER_TONES)
+                    .map(|n| (n, String::new()))
+                    .collect(),
+            ),
+            None => self.ed.user_tones.as_ref().map(|names| {
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(n, name)| (n as u16, name.trim().to_string()))
+                    .filter(|(_, name)| !name.is_empty() && name != "INIT TONE")
+                    .collect()
+            }),
+        };
+        if let (None, Some(av)) = (st.range, &available) {
+            // All of them, or as many as fit in one file.
+            st.range = Some(match (av.first(), av.get(av.len().clamp(1, MAX) - 1)) {
+                (Some(a), Some(b)) => (a.0, b.0),
+                _ => (0, 511),
+            });
+        }
+        let (from, to) = st.range.unwrap_or((0, 511));
+        let chosen: Vec<(u16, String)> = available
+            .iter()
+            .flatten()
+            .filter(|(n, _)| (from..=to).contains(n))
+            .cloned()
+            .collect();
+        let fits = chosen.len().min(MAX);
+        let slow = self.ed.port_name().is_some_and(|p| p.contains("Bluetooth"));
+        let per_tone = if slow { 3.0 } else { 1.2 };
+        let busy = st.file.is_none() && (!self.ed.is_online() || self.ed.library_busy());
+        let mut go = false;
+        let mut close = false;
+        let fit = ctx.content_rect() - egui::Margin::same(8);
+        egui::Modal::new(egui::Id::unique("zenology")).show(ctx, |ui| {
+            let pal = palette(ui);
+            ui.set_width(460.0_f32.min(fit.width() - 40.0));
+            ui.label(theme::title("Export Tones to ZENOLOGY", 19.0));
+            ui.label(
+                RichText::new(format!(
+                    "Writes user tones into a ZENOLOGY tone bank (.bin, up to {MAX} tones per \
+                     file) for ZENOLOGY to import. What the {dev} has no settings for gets \
+                     ZENOLOGY's defaults, as do Velocity Control, PMT Level Curve and \
+                     Portamento Curve Type."
+                ))
+                .size(12.0)
+                .color(pal.weak),
+            );
+            ui.add_space(6.0);
+            let source = match &st.file {
+                Some((name, tones)) => format!(
+                    "From the backup \"{name}\" ({} user tones); the {dev} isn't needed.",
+                    tones.len()
+                ),
+                None => format!(
+                    "Read from the {dev} one at a time through Part 1; its tone and unsaved \
+                     edits are put back afterwards."
+                ),
+            };
+            ui.label(RichText::new(source).size(12.0));
+            ui.add_space(8.0);
+            let Some(av) = &available else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Reading the user tone names…");
+                });
+                ui.add_space(8.0);
+                close = ui.button("Cancel").clicked();
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.label("User tones");
+                let (mut a, mut b) = (i32::from(from) + 1, i32::from(to) + 1);
+                ui.add(egui::DragValue::new(&mut a).range(1..=512));
+                ui.label("to");
+                ui.add(egui::DragValue::new(&mut b).range(1..=512));
+                if a > b {
+                    if a != i32::from(from) + 1 {
+                        b = a;
+                    } else {
+                        a = b;
+                    }
+                }
+                st.range = Some(((a - 1) as u16, (b - 1) as u16));
+                if ui.small_button("All").clicked() {
+                    st.range = Some((0, 511));
+                }
+            });
+            let unknown = st.file.is_none() && self.ed.tone_names_unknown;
+            let what = if unknown {
+                format!(
+                    "{} user tones (names can't be read over this connection)",
+                    chosen.len()
+                )
+            } else if st.file.is_some() {
+                format!("{} of the backup's tones in this range", chosen.len())
+            } else {
+                format!(
+                    "{} named tones in this range (skips INIT TONE)",
+                    chosen.len()
+                )
+            };
+            ui.label(RichText::new(what).size(12.0).color(pal.weak));
+            if chosen.len() > MAX {
+                let last = chosen[MAX - 1].0;
+                ui.label(
+                    RichText::new(format!(
+                        "Only the first {MAX} fit in one file (through user tone {}). Export the \
+                         rest into a second file, starting at {}.",
+                        last + 1,
+                        last + 2
+                    ))
+                    .size(12.0)
+                    .color(pal.amber),
+                );
+            }
+            if av.is_empty() {
+                ui.label(RichText::new("There are no named user tones.").color(pal.amber));
+            }
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .max_height(180.0_f32.min(fit.height() - 320.0).max(60.0))
+                .auto_shrink([false, true])
+                .show_rows(ui, 20.0, fits, |ui, range| {
+                    for (k, (n, name)) in chosen[range.clone()].iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.set_height(20.0);
+                            ui.label(
+                                RichText::new(format!("{:>3}", range.start + k + 1))
+                                    .monospace()
+                                    .color(pal.weak),
+                            );
+                            ui.label(RichText::new(format!("User {:03}", n + 1)).color(pal.accent));
+                            ui.label(name);
+                        });
+                    }
+                });
+            ui.add_space(6.0);
+            if st.file.is_none() && fits > 0 {
+                ui.label(
+                    RichText::new(format!(
+                        "About {}.",
+                        duration_words((fits as f32 * per_tone).ceil() as usize)
+                    ))
+                    .size(12.0)
+                    .color(pal.weak),
+                );
+            }
+            if busy {
+                ui.label(
+                    RichText::new(format!(
+                        "Wait for the {dev} to be connected and any backup or restore to finish."
+                    ))
+                    .size(12.0)
+                    .color(pal.amber),
+                );
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let label = format!("Export {fits} Tone{}…", if fits == 1 { "" } else { "s" });
+                if ui
+                    .add_enabled(fits > 0 && !busy, theme::primary(ui, &label))
+                    .clicked()
+                {
+                    go = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if go {
+            close = true;
+            let slots: Vec<u16> = chosen.iter().take(MAX).map(|(n, _)| *n).collect();
+            let (a, b) = (slots[0] + 1, slots[slots.len() - 1] + 1);
+            let st = self.view.zenology.as_ref().unwrap();
+            let base = match &st.file {
+                Some((name, _)) => safe_file_name(
+                    std::path::Path::new(name)
+                        .file_stem()
+                        .map_or(name.as_str(), |s| s.to_str().unwrap_or(name)),
+                ),
+                None => format!("{dev} user tones"),
+            };
+            let name = format!("{base} {a:03}-{b:03}.bin");
+            if let Some(path) = files::save_zenology(&name) {
+                match &st.file {
+                    Some((_, tones)) => {
+                        let tones: Vec<(u16, aerophone_core::Image)> = tones
+                            .iter()
+                            .filter(|(n, _)| slots.contains(n))
+                            .cloned()
+                            .collect();
+                        self.ed.export_zenology(&path, &tones);
+                    }
+                    None => self.ed.start_backup_with(
+                        path,
+                        crate::editor::BackupWhat {
+                            tone_slots: Some(slots),
+                            zenology: true,
+                            ..crate::editor::BackupWhat::default()
+                        },
+                    ),
+                }
+            }
+        }
+        if close {
+            self.view.zenology = None;
         }
     }
 
@@ -2551,6 +2859,17 @@ impl App {
                 && self.ed.scene.is_loaded()
             {
                 self.run_command(ctx, Command::Backup);
+            }
+            if dialog.as_deref() == Ok("zenology")
+                && self.view.zenology.is_none()
+                && self.ed.scene.is_loaded()
+            {
+                self.run_command(ctx, Command::ExportZenology);
+            }
+            if let Ok(f) = std::env::var("AE30_ZENOLOGY") {
+                if self.view.zenology.is_none() && self.ed.scene.is_loaded() {
+                    self.open_tone_backup(std::path::Path::new(&f));
+                }
             }
             if dialog.as_deref() == Ok("confirm") {
                 if let Some(st) = &mut self.view.restore {
@@ -2999,6 +3318,7 @@ impl eframe::App for App {
         self.save_scene_dialog(&ctx);
         self.backup_dialog(&ctx);
         self.restore_dialog(&ctx);
+        self.zenology_dialog(&ctx);
         self.save_tone_dialog(&ctx);
         self.setlist_dialogs(&ctx);
         self.about_dialog(&ctx);
