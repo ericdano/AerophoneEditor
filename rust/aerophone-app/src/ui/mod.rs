@@ -881,7 +881,14 @@ impl App {
                     .is_none_or(|t| favs.has_tag(model, item, name, t))
         };
         let current = self.ed.current_scene();
-        let bottom_h = 74.0;
+        // Room for the buttons under the list: as tall as they were last
+        // frame (longer labels, e.g. German, or a narrow panel wrap them onto
+        // a third row).
+        let bottom_id = egui::Id::unique("library_bottom_h");
+        let bottom_h = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(bottom_id))
+            .unwrap_or(74.0);
         let list_h = (ui.available_height() - bottom_h).max(100.0);
         let row_h = 22.0;
         if self.view.lib_user {
@@ -977,6 +984,7 @@ impl App {
                     }
                 });
         }
+        let bottom_top = ui.cursor().top();
         ui.add_space(6.0);
         ui.separator();
         let online = self.ed.is_online();
@@ -1035,6 +1043,11 @@ impl App {
                 run = Some(Command::Restore);
             }
         });
+        let used = ui.cursor().top() - bottom_top + 4.0;
+        if (used - bottom_h).abs() > 0.5 {
+            ctx.data_mut(|d| d.insert_temp(bottom_id, used));
+            ctx.request_repaint();
+        }
         if let Some(c) = run {
             self.run_command(&ctx, c);
         }
@@ -1694,10 +1707,20 @@ impl App {
                 } else {
                     tr("Bend").into()
                 };
-                ui.label(RichText::new(bend_text).size(12.0).color(pal.weak))
-                    .on_hover_text(tr(
-                        "Pitch bend the Aerophone sends (bite, wheel), as a share of the bend range",
-                    ));
+                // A fixed width (the widest "Bend ±ddd"), so the text
+                // doesn't jump around as the value changes.
+                let bend_w = (0..10)
+                    .flat_map(|d| ['+', '-'].map(|s| format!("{} {s}{d}{d}{d}", tr("Bend"))))
+                    .map(|t| text_width(ui, t, 12.0))
+                    .fold(0.0, f32::max);
+                fixed_label(
+                    ui,
+                    bend_w,
+                    RichText::new(bend_text).size(12.0).color(pal.weak),
+                )
+                .on_hover_text(tr(
+                    "Pitch bend the Aerophone sends (bite, wheel), as a share of the bend range",
+                ));
                 ui.add_space(10.0);
 
                 // Breath: CC2 or CC11.
@@ -1710,7 +1733,13 @@ impl App {
                     ui.painter().rect_filled(r, 5.0, pal.accent);
                 }
                 let note = self.ed.note.map(note_name).unwrap_or_default();
-                ui.label(
+                // Fixed width: the widest "Breath <note>".
+                let breath_w = (0..=127u8)
+                    .map(|n| text_width(ui, format!("{} {}", tr("Breath"), note_name(n)), 12.0))
+                    .fold(0.0, f32::max);
+                fixed_label(
+                    ui,
+                    breath_w,
                     RichText::new(format!("{} {note}", tr("Breath")))
                         .size(12.0)
                         .color(pal.weak),
@@ -3657,6 +3686,29 @@ fn playlist_row(ui: &mut Ui, row: PlRow) -> egui::Response {
     p.galley(egui::pos2(x, y), title, pal.text);
     p.galley(egui::pos2(x, y + th), sub, pal.weak);
     r
+}
+
+/// How wide `text` is at `size` pt.
+fn text_width(ui: &Ui, text: String, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(text, egui::FontId::proportional(size), egui::Color32::WHITE)
+        .size()
+        .x
+}
+
+/// A label in a slot `width` wide, text at its left edge, so a changing
+/// value doesn't move what's next to it.
+fn fixed_label(ui: &mut Ui, width: f32, text: RichText) -> egui::Response {
+    let h = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(
+        vec2(width.ceil(), h),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_width(width.ceil());
+            ui.label(text)
+        },
+    )
+    .inner
 }
 
 fn note_name(n: u8) -> String {

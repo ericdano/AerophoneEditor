@@ -86,11 +86,32 @@ pub fn default_of(p: &Param) -> Option<i32> {
     (p.min < 0 && p.max > 0).then_some(0)
 }
 
-/// A label and control as one row of a two-column `Grid`.
-pub fn row(ui: &mut Ui, ed: &mut Editor, t: Target, block: &str, p: &'static Param) {
+/// A label and control as one row of a two-column `Grid`; the label gets
+/// `label_w` (the grid's widest label, or less when space is short).
+pub fn row(ui: &mut Ui, ed: &mut Editor, t: Target, block: &str, p: &'static Param, label_w: f32) {
     let label = p.label();
-    let r = ui.add(egui::Label::new(RichText::new(label).color(palette(ui).weak)).truncate());
-    if label.len() > 18 {
+    let h = ui.spacing().interact_size.y;
+    let r = ui
+        .allocate_ui_with_layout(
+            vec2(label_w, h),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(label_w);
+                ui.add(egui::Label::new(RichText::new(label).color(palette(ui).weak)).truncate())
+            },
+        )
+        .inner;
+    // The whole label when it had to be shortened (hover, or long-press on touch).
+    let full = ui
+        .painter()
+        .layout_no_wrap(
+            label.to_string(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .x;
+    if r.rect.width() + 1.0 < full {
         r.on_hover_text(label);
     }
     control(ui, ed, t, block, p);
@@ -110,6 +131,22 @@ pub fn grid<'a>(
     let params: Vec<&'static Param> = params.into_iter().collect();
     let Some(first) = params.first() else { return };
     let salt = (block.to_string(), first.off, first.fx, params.len());
+    // The label column fits the longest label shown. A grid never widens a
+    // column for a label that may be shortened, so without this nearly every
+    // label ended in "…". Shortened only when the card is really too narrow
+    // for label + control (at most 55% of it goes to labels).
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let widest = params
+        .iter()
+        .filter(|p| !ed.hides(p))
+        .map(|p| {
+            ui.painter()
+                .layout_no_wrap(p.label().to_string(), font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let label_w = widest.ceil().min(ui.available_width() * 0.55).max(110.0);
     ui.spacing_mut().slider_width = 120.0;
     ui.spacing_mut().combo_width = 140.0;
     egui::Grid::new(salt)
@@ -119,7 +156,7 @@ pub fn grid<'a>(
         .show(ui, |ui| {
             for p in params {
                 if !ed.hides(p) {
-                    row(ui, ed, t, block, p);
+                    row(ui, ed, t, block, p, label_w);
                 }
             }
         });
