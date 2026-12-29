@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.3.1 — 2026-12-29
+
+Easier-to-read labels.
+
+### Fixed
+
+- Parameter names are shown in full instead of being cut off with “…”: each list's label column is as wide as its longest name (on a narrow window it stops at about half the width, and hovering a name that's still shortened shows all of it).
+- The **Breath** and **Bend** readouts in the status bar keep a fixed width, so they no longer jump around as the values change.
+- In German, the library's **Wiederherstellen…** button could be hidden below the scene list when the buttons wrapped onto a third row.
+- Better German wording.
+
+### Installing
+
+- **From 1.2.x or 1.3.0:** choose **Update available** in the status bar (or **Check for Updates…**) and **Install and Relaunch**.
+- **macOS:** or open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** or unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- Your settings and setlists carry over.
+
 ## v1.3.0 — 2026-12-29
 
 Back up your user tones and System settings, take setlists to another computer or device, compare your edits with the original, mark favorites, step through a setlist with a pedal or page turner, and use the editor in German or Japanese.
