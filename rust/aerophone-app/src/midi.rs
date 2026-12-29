@@ -403,7 +403,35 @@ pub struct ControlIn {
 impl ControlIn {
     /// Open the input port with exactly this label. `waker` is called from
     /// the MIDI thread whenever a message arrives.
+    #[cfg(not(windows))]
     pub fn open(label: &str, waker: Option<Waker>) -> Result<Self, String> {
+        Self::open_now(label, waker)
+    }
+
+    /// Windows: on a worker thread, giving up after 5 s, as
+    /// [`Link::open_within`] does (a switched-off Bluetooth pedal's port
+    /// stays listed and opening it blocks). A port still stuck opening isn't
+    /// tried again until that attempt ends.
+    #[cfg(windows)]
+    pub fn open(label: &str, waker: Option<Waker>) -> Result<Self, String> {
+        use std::sync::Mutex;
+        static STUCK: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        if STUCK.lock().unwrap().iter().any(|l| l == label) {
+            return Err(format!("MIDI In \"{label}\" is still opening"));
+        }
+        STUCK.lock().unwrap().push(label.to_string());
+        let (tx, rx) = mpsc::channel();
+        let label = label.to_string();
+        std::thread::spawn(move || {
+            let r = Self::open_now(&label, waker);
+            STUCK.lock().unwrap().retain(|l| *l != label);
+            let _ = tx.send(r);
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| Err("the MIDI port didn't open within 5 s".into()))
+    }
+
+    fn open_now(label: &str, waker: Option<Waker>) -> Result<Self, String> {
         let mut input = MidiInput::new(CLIENT).map_err(|e| e.to_string())?;
         input.ignore(Ignore::None);
         let port = input_ports(&input)
