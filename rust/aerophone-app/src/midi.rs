@@ -390,6 +390,72 @@ impl Link {
     }
 }
 
+/// An extra MIDI input for control messages (a pedal board, see
+/// `control.rs`): only received, never sent to. Uses the same calls as
+/// [`Link`] (list ports, open one with a callback), so it works with any
+/// midir-shaped backend.
+pub struct ControlIn {
+    input: Option<MidiInputConnection<()>>,
+    rx: Receiver<Vec<u8>>,
+    pub label: String,
+}
+
+impl ControlIn {
+    /// Open the input port with exactly this label. `waker` is called from
+    /// the MIDI thread whenever a message arrives.
+    pub fn open(label: &str, waker: Option<Waker>) -> Result<Self, String> {
+        let mut input = MidiInput::new(CLIENT).map_err(|e| e.to_string())?;
+        input.ignore(Ignore::None);
+        let port = input_ports(&input)
+            .into_iter()
+            .find(|(l, _)| l == label)
+            .ok_or_else(|| format!("MIDI port \"{label}\" is gone"))?
+            .1;
+        let (tx, rx) = mpsc::channel();
+        let input = input
+            .connect(
+                &port,
+                "AerophoneEditor Control",
+                move |_t, msg, _| {
+                    // Channel messages only (no clock, SysEx, active sensing).
+                    if matches!(msg.first(), Some(0x80..=0xEF)) {
+                        trace('c', msg);
+                        let _ = tx.send(msg.to_vec());
+                        if let Some(w) = &waker {
+                            w();
+                        }
+                    }
+                },
+                (),
+            )
+            .map_err(|e| format!("MIDI In \"{label}\": {e}"))?;
+        Ok(ControlIn {
+            input: Some(input),
+            rx,
+            label: label.to_string(),
+        })
+    }
+
+    /// Messages received since the last call.
+    pub fn take(&self) -> Vec<Vec<u8>> {
+        self.rx.try_iter().collect()
+    }
+}
+
+impl Drop for ControlIn {
+    /// Closed explicitly, as [`Link`]'s ports are (WinRT).
+    fn drop(&mut self) {
+        if let Some(input) = self.input.take() {
+            #[cfg(windows)]
+            std::thread::spawn(move || {
+                input.close();
+            });
+            #[cfg(not(windows))]
+            input.close();
+        }
+    }
+}
+
 impl Drop for Link {
     /// Close the ports explicitly. midir's WinRT connections don't close on
     /// drop; after a USB unplug/replug the unclosed ports kept the reopened

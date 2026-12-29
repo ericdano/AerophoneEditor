@@ -5,6 +5,7 @@ mod files;
 #[cfg(target_os = "macos")]
 mod native_menu;
 mod pages;
+mod pedals;
 pub mod prefs;
 pub mod theme;
 mod updates;
@@ -19,7 +20,9 @@ use eframe::egui::{self, vec2, Align, Color32, Layout, RichText, Sense, Ui};
 use aerophone_core::params::data;
 use aerophone_core::scene::SceneRef;
 
+use crate::control::Action;
 use crate::editor::{Conn, Editor, Item, Mark, Target};
+use pedals::flash_over;
 use theme::palette;
 
 pub const APP_NAME: &str = "Aerophone Editor";
@@ -185,6 +188,13 @@ pub struct View {
     /// list and setlist as full-window sheets instead of side panels.
     pub compact: bool,
     pub sheet: Option<Sheet>,
+    /// Preferences: waiting for a key (false) or a MIDI message (true)
+    /// to bind to an action.
+    pub learn: Option<(Action, bool)>,
+    /// A pedal, page turner or MIDI message just did this (feedback).
+    pub flash: Option<(Action, std::time::Instant)>,
+    /// Scroll Preferences to Pedals & Page Turners (`AE30_DIALOG=pedals`).
+    pub prefs_to_pedals: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -235,6 +245,9 @@ impl Default for View {
             pl_confirm: None,
             compact: false,
             sheet: None,
+            learn: None,
+            flash: None,
+            prefs_to_pedals: false,
         }
     }
 }
@@ -257,6 +270,11 @@ pub struct App {
     updater: crate::update::Updater,
     /// An update is in: the window is closing.
     quitting: bool,
+    /// Pedal/MIDI control: presses from MIDI, and the control input port.
+    control: crate::control::Matcher,
+    control_port: crate::control::ControlPort,
+    /// `AE30_PEDAL` has pressed its key.
+    dev_pedal_done: bool,
 }
 
 impl Default for App {
@@ -291,6 +309,9 @@ impl App {
                 .map(|p| (p, std::time::Instant::now(), false)),
             updater: crate::update::Updater::new(),
             quitting: false,
+            control: Default::default(),
+            control_port: Default::default(),
+            dev_pedal_done: false,
         }
     }
 
@@ -435,18 +456,18 @@ impl App {
             #[cfg(target_os = "macos")]
             ui.add_space(70.0);
             let online = self.ed.scene.is_loaded();
-            if ui
+            let r = ui
                 .add_enabled(online, egui::Button::new("◀"))
-                .on_hover_text("Previous scene (⌘[)")
-                .clicked()
-            {
+                .on_hover_text("Previous scene (⌘[)");
+            flash_over(ui, r.rect, self.flash(|a| a == Action::PrevScene));
+            if r.clicked() {
                 self.ed.step_scene(-1);
             }
-            if ui
+            let r = ui
                 .add_enabled(online, egui::Button::new("▶"))
-                .on_hover_text("Next scene (⌘])")
-                .clicked()
-            {
+                .on_hover_text("Next scene (⌘])");
+            flash_over(ui, r.rect, self.flash(|a| a == Action::NextScene));
+            if r.clicked() {
                 self.ed.step_scene(1);
             }
             ui.add_space(6.0);
@@ -572,10 +593,14 @@ impl App {
             ui.spacing_mut().item_spacing.x = 6.0;
             #[cfg(target_os = "macos")]
             ui.add_space(70.0);
-            if ui.add_enabled(loaded, egui::Button::new("◀")).clicked() {
+            let r = ui.add_enabled(loaded, egui::Button::new("◀"));
+            flash_over(ui, r.rect, self.flash(|a| a == Action::PrevScene));
+            if r.clicked() {
                 self.ed.step_scene(-1);
             }
-            if ui.add_enabled(loaded, egui::Button::new("▶")).clicked() {
+            let r = ui.add_enabled(loaded, egui::Button::new("▶"));
+            flash_over(ui, r.rect, self.flash(|a| a == Action::NextScene));
+            if r.clicked() {
                 self.ed.step_scene(1);
             }
             let name = if loaded {
@@ -789,13 +814,12 @@ impl App {
         ui.horizontal(|ui| {
             let h = 40.0;
             let side = 96.0;
-            if ui
-                .add_enabled(
-                    n > 0,
-                    egui::Button::new("◀ Previous").min_size(vec2(side, h)),
-                )
-                .clicked()
-            {
+            let r = ui.add_enabled(
+                n > 0,
+                egui::Button::new("◀ Previous").min_size(vec2(side, h)),
+            );
+            flash_over(ui, r.rect, self.flash(|a| a == Action::PrevEntry));
+            if r.clicked() {
                 self.ed.playlist_step(-1);
             }
             let mid = (ui.available_width() - side - 8.0).max(60.0);
@@ -803,13 +827,13 @@ impl App {
                 vec2(mid, h),
                 egui::Button::new(RichText::new(label).family(theme::semibold())).truncate(),
             );
+            flash_over(ui, r.rect, self.flash(Action::is_setlist) * 0.6);
             if r.on_hover_text("Show the setlist").clicked() {
                 self.view.sheet = Some(Sheet::Setlist);
             }
-            if ui
-                .add_enabled(n > 0, egui::Button::new("Next ▶").min_size(vec2(side, h)))
-                .clicked()
-            {
+            let r = ui.add_enabled(n > 0, egui::Button::new("Next ▶").min_size(vec2(side, h)));
+            flash_over(ui, r.rect, self.flash(|a| a == Action::NextEntry));
+            if r.clicked() {
                 self.ed.playlist_step(1);
             }
         });
@@ -1113,31 +1137,6 @@ impl App {
 
     // ---- playlist (Live tab) ------------------------------------------------
 
-    /// Arrow keys and Page Up/Down (what most page-turner pedals send) step
-    /// through the playlist while nothing else has the keyboard.
-    fn playlist_keys(&mut self, ctx: &egui::Context) {
-        if ctx.memory(|m| m.focused().is_some()) {
-            return;
-        }
-        let none = egui::Modifiers::NONE;
-        let (down, up) = ctx.input_mut(|i| {
-            (
-                i.consume_key(none, egui::Key::ArrowDown)
-                    | i.consume_key(none, egui::Key::PageDown)
-                    | i.consume_key(none, egui::Key::ArrowRight),
-                i.consume_key(none, egui::Key::ArrowUp)
-                    | i.consume_key(none, egui::Key::PageUp)
-                    | i.consume_key(none, egui::Key::ArrowLeft),
-            )
-        });
-        if down {
-            self.ed.playlist_step(1);
-        }
-        if up {
-            self.ed.playlist_step(-1);
-        }
-    }
-
     fn playlist(&mut self, ui: &mut Ui) {
         let pal = palette(ui);
         let pl = &self.ed.playlist;
@@ -1312,6 +1311,11 @@ impl App {
                             pending,
                             ticked,
                             scale: self.prefs.setlist_size.scale(),
+                            flash: if active == Some(i) {
+                                self.flash(Action::is_setlist)
+                            } else {
+                                0.0
+                            },
                         },
                     );
                     if r.clicked() {
@@ -1381,18 +1385,23 @@ impl App {
             let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
             let size = vec2(w, 34.0);
             let has = n > 0;
-            if ui
-                .add_enabled(has, egui::Button::new("◀  Previous").min_size(size))
-                .on_hover_text("↑ or Page Up")
-                .clicked()
-            {
+            let keys = |a: Action| {
+                let k = &self.prefs.keys[a.index()];
+                if k.is_empty() || !self.prefs.pedals {
+                    String::new()
+                } else {
+                    let names: Vec<&str> = k.iter().map(|&k| prefs::key_label(k)).collect();
+                    format!("Keys: {}", names.join(", "))
+                }
+            };
+            let r = ui.add_enabled(has, egui::Button::new("◀  Previous").min_size(size));
+            flash_over(ui, r.rect, self.flash(|a| a == Action::PrevEntry));
+            if r.on_hover_text(keys(Action::PrevEntry)).clicked() {
                 self.ed.playlist_step(-1);
             }
-            if ui
-                .add_enabled(has, egui::Button::new("Next  ▶").min_size(size))
-                .on_hover_text("↓ or Page Down")
-                .clicked()
-            {
+            let r = ui.add_enabled(has, egui::Button::new("Next  ▶").min_size(size));
+            flash_over(ui, r.rect, self.flash(|a| a == Action::NextEntry));
+            if r.on_hover_text(keys(Action::NextEntry)).clicked() {
                 self.ed.playlist_step(1);
             }
         });
@@ -2876,6 +2885,9 @@ impl App {
                         ui.end_row();
                     });
 
+                ui.add_space(12.0);
+                self.pedal_settings(ui, &mut p);
+
                 if crate::update::SUPPORTED {
                     ui.add_space(12.0);
                     self.update_settings(ui, &mut p.check_updates);
@@ -2892,6 +2904,7 @@ impl App {
             });
         if reset {
             p = prefs::Prefs::default();
+            self.view.learn = None;
         }
         if p != self.prefs {
             if p.look != self.prefs.look {
@@ -2906,6 +2919,7 @@ impl App {
         }
         if done || !open {
             self.view.prefs = false;
+            self.view.learn = None;
         }
     }
 
@@ -3213,6 +3227,10 @@ impl App {
             }
             match std::env::var("AE30_DIALOG").as_deref() {
                 Ok("prefs") => self.view.prefs = true,
+                Ok("pedals") => {
+                    self.view.prefs = true;
+                    self.view.prefs_to_pedals = true;
+                }
                 Ok("about") => self.view.about = true,
                 Ok("select") => {
                     self.view.pl_select = true;
@@ -3502,6 +3520,8 @@ struct PlRow<'a> {
     ticked: Option<bool>,
     /// Setlist size (1 = small).
     scale: f32,
+    /// Just picked by a pedal: how strongly to light it up (0..1).
+    flash: f32,
 }
 
 fn playlist_row(ui: &mut Ui, row: PlRow) -> egui::Response {
@@ -3518,6 +3538,9 @@ fn playlist_row(ui: &mut Ui, row: PlRow) -> egui::Response {
     };
     let p = ui.painter();
     p.rect_filled(rect, 6.0, bg);
+    if row.flash > 0.0 {
+        p.rect_filled(rect, 6.0, pal.accent.gamma_multiply(0.4 * row.flash));
+    }
     let left = 34.0 * k;
     // In select mode, a tick box replaces the number.
     if let Some(on) = row.ticked {
@@ -3639,6 +3662,8 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(40));
         }
         self.handle_commands(&ctx);
+        self.dev_pedal(&ctx);
+        self.control_tick(&ctx);
         self.updates_tick(&ctx);
         self.poll_files();
 
@@ -3710,7 +3735,7 @@ impl eframe::App for App {
         let live = self.view.tab == Tab::Live;
         let compact = self.view.compact;
         if compact && live && self.ed.is_online() {
-            self.playlist_keys(&ctx);
+            self.pedal_keys(&ctx);
             if self.view.sheet.is_none() {
                 egui::Panel::bottom("setlist_bar")
                     .frame(bar.inner_margin(egui::Margin::symmetric(10, 6)))
@@ -3718,32 +3743,36 @@ impl eframe::App for App {
             }
         }
         // On the Live tab either side panel can be folded into a thin strip.
-        let strip = |ui: &mut Ui, id: &'static str, left: bool, text: &str, tip: &str| {
-            let frame = bar.inner_margin(egui::Margin::symmetric(4, 10));
-            let mut open = false;
-            let mut show = |ui: &mut Ui| {
-                ui.vertical_centered(|ui| {
-                    open = ui.button(text).on_hover_text(tip).clicked();
-                });
+        let strip =
+            |ui: &mut Ui, id: &'static str, left: bool, text: &str, tip: &str, flash: f32| {
+                let frame = bar.inner_margin(egui::Margin::symmetric(4, 10));
+                let mut open = false;
+                let mut show = |ui: &mut Ui| {
+                    ui.vertical_centered(|ui| {
+                        let r = ui.button(text);
+                        // A pedal press: light up the whole strip.
+                        flash_over(ui, ui.max_rect(), flash * 0.6);
+                        open = r.on_hover_text(tip).clicked();
+                    });
+                };
+                if left {
+                    egui::Panel::left(id)
+                        .frame(frame)
+                        .resizable(false)
+                        .exact_size(36.0)
+                        .show(ui, |ui| show(ui));
+                } else {
+                    egui::Panel::right(id)
+                        .frame(frame)
+                        .resizable(false)
+                        .exact_size(36.0)
+                        .show(ui, |ui| show(ui));
+                }
+                open
             };
-            if left {
-                egui::Panel::left(id)
-                    .frame(frame)
-                    .resizable(false)
-                    .exact_size(36.0)
-                    .show(ui, |ui| show(ui));
-            } else {
-                egui::Panel::right(id)
-                    .frame(frame)
-                    .resizable(false)
-                    .exact_size(36.0)
-                    .show(ui, |ui| show(ui));
-            }
-            open
-        };
         if self.ed.is_online() && !compact {
             if live && !self.prefs.live_library {
-                if strip(ui, "library_strip", true, "»", "Show the scene list") {
+                if strip(ui, "library_strip", true, "»", "Show the scene list", 0.0) {
                     self.set_live_panels(true, self.prefs.live_setlist);
                 }
             } else {
@@ -3756,9 +3785,10 @@ impl eframe::App for App {
             }
         }
         if self.ed.is_online() && live && !compact {
-            self.playlist_keys(&ctx);
+            self.pedal_keys(&ctx);
             if !self.prefs.live_setlist {
-                if strip(ui, "playlist_strip", false, "«", "Show the setlist") {
+                let flash = self.flash(Action::is_setlist);
+                if strip(ui, "playlist_strip", false, "«", "Show the setlist", flash) {
                     self.set_live_panels(self.prefs.live_library, true);
                 }
             } else {

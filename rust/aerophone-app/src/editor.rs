@@ -355,6 +355,9 @@ pub struct Editor {
     /// Pitch bend from the unit (-8192..8191) and when it last moved.
     pub bend: (i16, Instant),
     pub last_rx: Option<Instant>,
+    /// Channel messages from the unit, for pedal/MIDI control (`control.rs`);
+    /// the app takes them each frame (only the latest are kept).
+    pub channel_in: Vec<Vec<u8>>,
     /// The Live screen's playlist.
     pub playlist: Playlist,
     /// While in demo mode: the real setlists and cached preset names.
@@ -413,6 +416,7 @@ impl Editor {
             note: None,
             bend: (0, now),
             last_rx: None,
+            channel_in: Vec::new(),
             playlist: Playlist::load(),
             saved_playlist: None,
             favorites: Favorites::load(),
@@ -687,6 +691,10 @@ impl Editor {
     }
 
     fn channel_message(&mut self, m: &[u8], now: Instant) {
+        if self.channel_in.len() >= 256 {
+            self.channel_in.remove(0);
+        }
+        self.channel_in.push(m.to_vec());
         match (m.first().map(|s| s & 0xF0), m.get(1), m.get(2)) {
             (Some(0xB0), Some(&2 | &11), Some(&v)) => self.breath = (v, now),
             (Some(0xE0), Some(&lsb), Some(&msb)) => {

@@ -2,7 +2,9 @@
 //! folder (macOS: ~/Library/Application Support/com.ericdannewitz.AerophoneEditor,
 //! Windows: %APPDATA%\ericdannewitz\AerophoneEditor\config).
 
-use eframe::egui::Color32;
+use eframe::egui::{Color32, Key};
+
+use crate::control::{Action, Trigger};
 
 use super::commands::ThemeChoice;
 use super::theme::{Look, MAX_CORNERS, SCALES};
@@ -93,6 +95,38 @@ pub struct Prefs {
     pub setlist_size: SetlistSize,
     /// Look for a new version once a day (macOS, Windows).
     pub check_updates: bool,
+    /// Pedals & page turners: keys and MIDI messages that step through the
+    /// setlist (see `control.rs`).
+    pub pedals: bool,
+    /// Per [`Action`] (by [`Action::index`]): its keys and MIDI triggers.
+    pub keys: [Vec<Key>; 4],
+    pub midi: [Vec<Trigger>; 4],
+    /// The extra MIDI input for control messages (port label).
+    pub control_port: Option<String>,
+}
+
+/// Keys page turners send: next = Page Down, → or Space; previous = Page
+/// Up or ←. No keys for the scene steps.
+pub fn default_keys() -> [Vec<Key>; 4] {
+    [
+        vec![Key::PageDown, Key::ArrowRight, Key::Space],
+        vec![Key::PageUp, Key::ArrowLeft],
+        vec![],
+        vec![],
+    ]
+}
+
+/// A key as Preferences shows it.
+pub fn key_label(k: Key) -> &'static str {
+    match k {
+        Key::ArrowLeft => "←",
+        Key::ArrowRight => "→",
+        Key::ArrowUp => "↑",
+        Key::ArrowDown => "↓",
+        Key::PageUp => "Page Up",
+        Key::PageDown => "Page Down",
+        _ => k.name(),
+    }
 }
 
 impl Default for Prefs {
@@ -107,6 +141,10 @@ impl Default for Prefs {
             live_setlist: true,
             setlist_size: SetlistSize::Small,
             check_updates: true,
+            pedals: true,
+            keys: default_keys(),
+            midi: Default::default(),
+            control_port: None,
         }
     }
 }
@@ -167,7 +205,19 @@ impl Prefs {
                         p.tab = t;
                     }
                 }
-                _ => {}
+                "pedals" => p.pedals = v != "0",
+                "control_port" => p.control_port = (!v.is_empty()).then(|| v.to_string()),
+                k => {
+                    for a in Action::ALL {
+                        if k == format!("keys_{}", a.key()) {
+                            p.keys[a.index()] =
+                                v.split_whitespace().filter_map(Key::from_name).collect();
+                        } else if k == format!("midi_{}", a.key()) {
+                            p.midi[a.index()] =
+                                v.split_whitespace().filter_map(Trigger::parse).collect();
+                        }
+                    }
+                }
             }
         }
         p
@@ -194,6 +244,16 @@ impl Prefs {
             self.setlist_size.key()
         );
         t += &format!("check_updates={}\n", u8::from(self.check_updates));
+        t += &format!("pedals={}\n", u8::from(self.pedals));
+        for a in Action::ALL {
+            let keys: Vec<&str> = self.keys[a.index()].iter().map(|k| k.name()).collect();
+            let midi: Vec<String> = self.midi[a.index()].iter().map(|m| m.to_text()).collect();
+            t += &format!("keys_{}={}\n", a.key(), keys.join(" "));
+            t += &format!("midi_{}={}\n", a.key(), midi.join(" "));
+        }
+        if let Some(port) = &self.control_port {
+            t += &format!("control_port={port}\n");
+        }
         t
     }
 
@@ -233,8 +293,27 @@ mod tests {
             live_setlist: true,
             setlist_size: SetlistSize::Large,
             check_updates: false,
+            pedals: false,
+            keys: [
+                vec![Key::Space],
+                vec![],
+                vec![Key::ArrowDown, Key::B],
+                vec![Key::PageUp],
+            ],
+            midi: [
+                vec![Trigger::parse("cc:1:64").unwrap()],
+                vec![
+                    Trigger::parse("note:10:36").unwrap(),
+                    Trigger::parse("pc:2:5").unwrap(),
+                ],
+                vec![],
+                vec![],
+            ],
+            control_port: Some("micro lite Port 1".into()),
         };
         assert_eq!(Prefs::parse(&p.to_text()), p);
+        // Files from before the pedal settings: the page-turner defaults.
+        assert_eq!(Prefs::parse("theme=dark").keys, default_keys());
         assert_eq!(
             Prefs::parse("junk\ncorners=99"),
             Prefs {
