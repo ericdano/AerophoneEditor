@@ -128,7 +128,7 @@ impl SceneCommon {
 /// Which bank a part's tone comes from.
 pub fn tone_bank_name(msb: u8, lsb: u8) -> String {
     match (msb, lsb) {
-        (71, 8..=11) => format!("User Tone {}", lsb - 7),
+        (71, 8..=11) => format!("User Tones {}", lsb - 7),
         (71, 72) => "ZEN-Core PR-A".into(),
         (71, 73) => "ZEN-Core PR-B".into(),
         (71, 74) => "ZEN-Core PR-C".into(),

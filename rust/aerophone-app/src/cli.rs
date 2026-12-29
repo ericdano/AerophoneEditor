@@ -167,7 +167,16 @@ fn print_parts(img: &Image) {
         let tone = data()
             .tone_name(msb, lsb, pc)
             .map(String::from)
-            .unwrap_or_else(|| aerophone_core::scene::tone_bank_name(msb, lsb));
+            .unwrap_or_else(|| match (msb, lsb) {
+                (71, 8..=11) => {
+                    format!("User Tone {}", u16::from(lsb - 8) * 128 + u16::from(pc) + 1)
+                }
+                _ => format!(
+                    "{} #{}",
+                    aerophone_core::scene::tone_bank_name(msb, lsb),
+                    pc + 1
+                ),
+            });
         println!(
             "  Part {n} {:<3} {:<24} level {:>3}",
             if b.raw(1) == Some(1) { "on" } else { "-" },
