@@ -12,6 +12,9 @@ pub type Waker = Box<dyn Fn() + Send + Sync>;
 
 use aerophone_core::session::{Event, Session};
 use aerophone_core::sim::Sim;
+
+use crate::i18n::tr;
+use crate::tr;
 use midir::{
     Ignore, MidiInput, MidiInputConnection, MidiInputPort, MidiOutput, MidiOutputConnection,
     MidiOutputPort,
@@ -151,7 +154,7 @@ impl Output {
         return self
             .tx
             .send(bytes.to_vec())
-            .map_err(|_| "MIDI Out stopped working".to_string());
+            .map_err(|_| tr("MIDI Out stopped working").to_string());
         #[cfg(not(windows))]
         self.conn.send(bytes).map_err(|e| e.to_string())
     }
@@ -180,9 +183,13 @@ fn choose(
     let outs: Vec<String> = outs.iter().filter(usable).cloned().collect();
     let not_found = |dir: &str, labels: &[String]| {
         if skip.is_empty() {
+            // English (see `welcome`, which looks for "no MIDI").
             format!("no MIDI {dir} port matching {hints:?} (available: {labels:?})")
         } else {
-            format!("still waiting for MIDI port {skip:?} to open")
+            tr!(
+                "still waiting for MIDI port {port} to open",
+                port = format!("{skip:?}")
+            )
         }
     };
     let in_label = pick(&ins, hints).ok_or_else(|| not_found("In", &ins))?;
@@ -223,7 +230,7 @@ impl Link {
         // SysEx is filtered by default on some backends.
         input.ignore(Ignore::None);
         let output = MidiOutput::new(CLIENT).map_err(|e| e.to_string())?;
-        let gone = |l: &str| format!("MIDI port \"{l}\" is gone");
+        let gone = |l: &str| tr!("MIDI port \"{port}\" is gone", port = l);
         let in_port = input_ports(&input)
             .into_iter()
             .find(|(l, _)| *l == in_label)
@@ -291,9 +298,9 @@ impl Link {
             let _ = tx.send(link);
         });
         rx.recv_timeout(limit).unwrap_or_else(|_| {
-            Err(format!(
-                "the MIDI port didn't open within {} s",
-                limit.as_secs()
+            Err(tr!(
+                "the MIDI port didn't open within {n} s",
+                n = limit.as_secs()
             ))
         })
     }
@@ -375,7 +382,7 @@ impl Link {
                 return Ok(());
             }
             if last_progress.elapsed() > limit {
-                return Err("the instrument stopped answering".into());
+                return Err(tr("the instrument stopped answering").into());
             }
             let wait = session
                 .next_wake(Instant::now())
@@ -417,7 +424,7 @@ impl ControlIn {
         use std::sync::Mutex;
         static STUCK: Mutex<Vec<String>> = Mutex::new(Vec::new());
         if STUCK.lock().unwrap().iter().any(|l| l == label) {
-            return Err(format!("MIDI In \"{label}\" is still opening"));
+            return Err(tr!("MIDI In \"{port}\" is still opening", port = label));
         }
         STUCK.lock().unwrap().push(label.to_string());
         let (tx, rx) = mpsc::channel();
@@ -428,7 +435,7 @@ impl ControlIn {
             let _ = tx.send(r);
         });
         rx.recv_timeout(Duration::from_secs(5))
-            .unwrap_or_else(|_| Err("the MIDI port didn't open within 5 s".into()))
+            .unwrap_or_else(|_| Err(tr!("the MIDI port didn't open within {n} s", n = 5)))
     }
 
     fn open_now(label: &str, waker: Option<Waker>) -> Result<Self, String> {
@@ -437,7 +444,7 @@ impl ControlIn {
         let port = input_ports(&input)
             .into_iter()
             .find(|(l, _)| l == label)
-            .ok_or_else(|| format!("MIDI port \"{label}\" is gone"))?
+            .ok_or_else(|| tr!("MIDI port \"{port}\" is gone", port = label))?
             .1;
         let (tx, rx) = mpsc::channel();
         let input = input

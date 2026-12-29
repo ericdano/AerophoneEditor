@@ -95,9 +95,11 @@ pub fn asset_matches(name: &str) -> bool {
 /// A `releases/latest` answer from the GitHub API.
 #[cfg(any(target_os = "macos", windows))]
 pub fn parse_release(json: &str) -> Result<Release, String> {
-    let v: serde_json::Value =
-        serde_json::from_str(json).map_err(|e| format!("unexpected answer from GitHub: {e}"))?;
-    let tag = v["tag_name"].as_str().ok_or("the release has no version")?;
+    let v: serde_json::Value = serde_json::from_str(json)
+        .map_err(|e| crate::tr!("unexpected answer from GitHub: {e}", e))?;
+    let tag = v["tag_name"]
+        .as_str()
+        .ok_or(crate::i18n::tr("the release has no version"))?;
     let asset = v["assets"].as_array().and_then(|list| {
         list.iter()
             .find(|a| a["name"].as_str().is_some_and(asset_matches))
@@ -485,7 +487,7 @@ pub fn cli(args: &[String]) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = args;
-        Err("updates are only for the macOS and Windows releases".into())
+        Err(crate::i18n::tr("updates are only for the macOS and Windows releases").into())
     }
 }
 
@@ -501,7 +503,7 @@ pub fn zip_file(zip: &[u8], file_name: &str) -> Result<Vec<u8>, String> {
         zip.get(i..i + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
-    let bad = || "the download isn't a readable zip file".to_string();
+    let bad = || crate::i18n::tr("the download isn't a readable zip file").to_string();
     // The end-of-central-directory record is in the last 22 + 65535 bytes.
     let last = zip.len().checked_sub(22).ok_or_else(bad)?;
     let eocd = (last.saturating_sub(65_535)..=last)
@@ -543,14 +545,23 @@ pub fn zip_file(zip: &[u8], file_name: &str) -> Result<Vec<u8>, String> {
             8 => {
                 miniz_oxide::inflate::decompress_to_vec_with_limit(data, size).map_err(|_| bad())?
             }
-            m => return Err(format!("{file_name} is compressed in an unknown way ({m})")),
+            m => {
+                return Err(crate::tr!(
+                    "{file} is compressed in an unknown way ({method})",
+                    file = file_name,
+                    method = m
+                ))
+            }
         };
         if out.len() != size || crc32fast::hash(&out) != crc {
-            return Err(format!("{file_name} in the download is damaged"));
+            return Err(crate::tr!(
+                "{file} in the download is damaged",
+                file = file_name
+            ));
         }
         return Ok(out);
     }
-    Err(format!("{file_name} isn't in the download"))
+    Err(crate::tr!("{file} isn't in the download", file = file_name))
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -575,8 +586,8 @@ mod imp {
 
     fn net_error(e: ureq::Error) -> String {
         match e {
-            ureq::Error::StatusCode(code) => format!("GitHub answered with error {code}"),
-            e => format!("couldn't reach GitHub ({e})"),
+            ureq::Error::StatusCode(code) => crate::tr!("GitHub answered with error {code}", code),
+            e => crate::tr!("couldn't reach GitHub ({e})", e),
         }
     }
 
@@ -595,9 +606,9 @@ mod imp {
             .map_err(net_error)?;
         let mut r = parse_release(&json)?;
         r.blocker = match &r.asset {
-            None => Some("This release has no download for this computer.".into()),
+            None => Some(crate::i18n::tr("This release has no download for this computer.").into()),
             Some(a) if cfg!(windows) && a.sha256.is_none() => {
-                Some("GitHub doesn't list a checksum for this download.".into())
+                Some(crate::i18n::tr("GitHub doesn't list a checksum for this download.").into())
             }
             Some(_) => blocker(),
         };
@@ -615,9 +626,12 @@ mod imp {
         cancel: &AtomicBool,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<PathBuf, String> {
-        let a = r.asset.as_ref().ok_or("no download for this computer")?;
+        let a = r
+            .asset
+            .as_ref()
+            .ok_or(crate::i18n::tr("no download for this computer"))?;
         let dir = crate::paths::dirs()
-            .ok_or("no cache folder")?
+            .ok_or(crate::i18n::tr("no cache folder"))?
             .cache_dir()
             .join("updates");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -625,7 +639,7 @@ mod imp {
         let mut resp = agent().get(&a.url).call().map_err(net_error)?;
         let total = resp.body().content_length().unwrap_or(a.size);
         if total > 300_000_000 || (a.size > 0 && total != a.size) {
-            return Err("the download's size isn't the one GitHub lists".into());
+            return Err(crate::i18n::tr("the download's size isn't the one GitHub lists").into());
         }
         let mut reader = resp.body_mut().as_reader();
         let mut file =
@@ -636,20 +650,20 @@ mod imp {
         let mut shown = std::time::Instant::now();
         let result = loop {
             if cancel.load(Ordering::Relaxed) {
-                break Err("cancelled".to_string());
+                break Err(crate::i18n::tr("cancelled").to_string());
             }
             let n = match reader.read(&mut buf) {
                 Ok(0) => break Ok(()),
                 Ok(n) => n,
-                Err(e) => break Err(format!("the download stopped ({e})")),
+                Err(e) => break Err(crate::tr!("the download stopped ({e})", e)),
             };
             hash.update(&buf[..n]);
             if let Err(e) = file.write_all(&buf[..n]) {
-                break Err(format!("couldn't save the download ({e})"));
+                break Err(crate::tr!("couldn't save the download ({e})", e));
             }
             done += n as u64;
             if done > total {
-                break Err("the download is bigger than GitHub said".into());
+                break Err(crate::i18n::tr("the download is bigger than GitHub said").into());
             }
             if shown.elapsed() > Duration::from_millis(100) {
                 shown = std::time::Instant::now();
@@ -660,11 +674,11 @@ mod imp {
         let result = result.and_then(|()| {
             progress(done, total);
             if done != total {
-                return Err("the download is incomplete".into());
+                return Err(crate::i18n::tr("the download is incomplete").into());
             }
             match &a.sha256 {
                 Some(want) if *want != hex(&hash.finalize()) => {
-                    Err("the download doesn't match its checksum".into())
+                    Err(crate::i18n::tr("the download doesn't match its checksum").into())
                 }
                 _ => Ok(()),
             }
@@ -691,13 +705,17 @@ mod imp {
         let out = cmd
             .stdin(std::process::Stdio::null())
             .output()
-            .map_err(|e| format!("couldn't run {what} ({e})"))?;
+            .map_err(|e| crate::tr!("couldn't run {what} ({e})", what, e))?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned()
             + &String::from_utf8_lossy(&out.stderr);
         if out.status.success() {
             Ok(text)
         } else {
-            Err(format!("{what} failed: {}", text.trim()))
+            Err(crate::tr!(
+                "{what} failed: {error}",
+                what,
+                error = text.trim()
+            ))
         }
     }
 
@@ -737,20 +755,23 @@ mod imp {
     #[cfg(target_os = "macos")]
     pub fn blocker() -> Option<String> {
         let Some(app) = bundle() else {
-            return Some("This copy doesn't run from an app bundle.".into());
+            return Some(crate::i18n::tr("This copy doesn't run from an app bundle.").into());
         };
         if app.to_string_lossy().contains("/AppTranslocation/") {
             return Some(
-                "Move Aerophone Editor to the Applications folder first, then update.".into(),
+                crate::i18n::tr(
+                    "Move Aerophone Editor to the Applications folder first, then update.",
+                )
+                .into(),
             );
         }
         if team(&app).is_none() {
-            return Some("This copy isn't signed by the developer.".into());
+            return Some(crate::i18n::tr("This copy isn't signed by the developer.").into());
         }
         if !app.parent().is_some_and(writable) {
-            return Some(format!(
-                "The folder it's in ({}) can't be changed from this account.",
-                app.parent().unwrap_or(&app).display()
+            return Some(crate::tr!(
+                "The folder it's in ({folder}) can't be changed from this account.",
+                folder = app.parent().unwrap_or(&app).display()
             ));
         }
         None
@@ -760,9 +781,13 @@ mod imp {
     #[cfg(target_os = "macos")]
     pub fn install(dmg: &Path) -> Result<PathBuf, String> {
         use std::process::Command;
-        let app = bundle().ok_or("not running from an app bundle")?;
-        let team_now = team(&app).ok_or("this copy isn't signed by the developer")?;
-        let dir = app.parent().ok_or("no folder")?.to_path_buf();
+        let app = bundle().ok_or(crate::i18n::tr("not running from an app bundle"))?;
+        let team_now =
+            team(&app).ok_or(crate::i18n::tr("this copy isn't signed by the developer"))?;
+        let dir = app
+            .parent()
+            .ok_or(crate::i18n::tr("no folder"))?
+            .to_path_buf();
         let mount = dmg.with_extension("mount");
         let _ = std::fs::create_dir_all(&mount);
         run(Command::new("/usr/bin/hdiutil")
@@ -787,7 +812,7 @@ mod imp {
                     .flatten()
                     .map(|e| e.path())
                     .find(|p| p.extension().is_some_and(|x| x == "app") && !p.is_symlink())
-                    .ok_or_else(|| "the DMG holds no app".to_string())
+                    .ok_or_else(|| crate::i18n::tr("the DMG holds no app").to_string())
             })
             .and_then(|src| run(Command::new("/usr/bin/ditto").arg(&src).arg(&staged)));
         let _ = run(Command::new("/usr/bin/hdiutil")
@@ -799,11 +824,13 @@ mod imp {
                 run(Command::new("/usr/bin/codesign")
                     .args(["--verify", "--deep", "--strict"])
                     .arg(&staged))
-                .map_err(|_| "the new version's signature isn't valid".to_string())
+                .map_err(|_| crate::i18n::tr("the new version's signature isn't valid").to_string())
             })
             .and_then(|_| match team(&staged) {
                 Some(t) if t == team_now => Ok(()),
-                _ => Err("the new version isn't signed by the same developer".into()),
+                _ => Err(
+                    crate::i18n::tr("the new version isn't signed by the same developer").into(),
+                ),
             });
         if let Err(e) = checked {
             let _ = std::fs::remove_dir_all(&staged);
@@ -813,12 +840,16 @@ mod imp {
         let _ = std::fs::remove_dir_all(&old);
         std::fs::rename(&app, &old).map_err(|e| {
             let _ = std::fs::remove_dir_all(&staged);
-            format!("couldn't replace {} ({e})", app.display())
+            crate::tr!("couldn't replace {path} ({e})", path = app.display(), e)
         })?;
         if let Err(e) = std::fs::rename(&staged, &app) {
             let _ = std::fs::rename(&old, &app);
             let _ = std::fs::remove_dir_all(&staged);
-            return Err(format!("couldn't replace {} ({e})", app.display()));
+            return Err(crate::tr!(
+                "couldn't replace {path} ({e})",
+                path = app.display(),
+                e
+            ));
         }
         // This process keeps running from the files it has open.
         let _ = std::fs::remove_dir_all(&old);
@@ -841,7 +872,7 @@ mod imp {
             .stderr(std::process::Stdio::null())
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("couldn't relaunch ({e})"))
+            .map_err(|e| crate::tr!("couldn't relaunch ({e})", e))
     }
 
     // ---- Windows -------------------------------------------------------------
@@ -850,9 +881,9 @@ mod imp {
     pub fn blocker() -> Option<String> {
         let exe = std::env::current_exe().ok()?;
         if !exe.parent().is_some_and(writable) {
-            return Some(format!(
-                "The folder it's in ({}) can't be changed from this account.",
-                exe.parent().unwrap_or(&exe).display()
+            return Some(crate::tr!(
+                "The folder it's in ({folder}) can't be changed from this account.",
+                folder = exe.parent().unwrap_or(&exe).display()
             ));
         }
         None
@@ -862,24 +893,31 @@ mod imp {
     #[cfg(windows)]
     pub fn install(zip: &Path) -> Result<PathBuf, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let data = std::fs::read(zip).map_err(|e| format!("couldn't read the download ({e})"))?;
+        let data =
+            std::fs::read(zip).map_err(|e| crate::tr!("couldn't read the download ({e})", e))?;
         let new = zip_file(&data, "AerophoneEditor.exe")?;
         if !new.starts_with(b"MZ") {
-            return Err("the download's AerophoneEditor.exe isn't a program".into());
+            return Err(
+                crate::i18n::tr("the download's AerophoneEditor.exe isn't a program").into(),
+            );
         }
         let staged = sibling(&exe, ".new");
         std::fs::write(&staged, &new)
-            .map_err(|e| format!("couldn't save the new version ({e})"))?;
+            .map_err(|e| crate::tr!("couldn't save the new version ({e})", e))?;
         let old = sibling(&exe, ".old");
         let _ = std::fs::remove_file(&old);
         std::fs::rename(&exe, &old).map_err(|e| {
             let _ = std::fs::remove_file(&staged);
-            format!("couldn't replace {} ({e})", exe.display())
+            crate::tr!("couldn't replace {path} ({e})", path = exe.display(), e)
         })?;
         if let Err(e) = std::fs::rename(&staged, &exe) {
             let _ = std::fs::rename(&old, &exe);
             let _ = std::fs::remove_file(&staged);
-            return Err(format!("couldn't replace {} ({e})", exe.display()));
+            return Err(crate::tr!(
+                "couldn't replace {path} ({e})",
+                path = exe.display(),
+                e
+            ));
         }
         Ok(exe)
     }
@@ -891,7 +929,7 @@ mod imp {
             .env("AE30_WAIT_PID", std::process::id().to_string())
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("couldn't start the new version ({e})"))
+            .map_err(|e| crate::tr!("couldn't start the new version ({e})", e))
     }
 }
 

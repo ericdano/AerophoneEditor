@@ -12,6 +12,8 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::i18n::{mark, tr};
+
 /// What a file is being opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Open {
@@ -38,11 +40,12 @@ impl Open {
 }
 
 const SYX: (&str, &[&str]) = ("SysEx", &["syx"]);
-const SVZ: (&str, &[&str]) = ("ZEN-Core tone", &["svz"]);
+/// Filter names are English; dialogs show them with `tr`.
+const SVZ: (&str, &[&str]) = (mark("ZEN-Core tone"), &["svz"]);
 /// Tones to import: .svz, or a ZENOLOGY .bin export.
-const TONE_IN: (&str, &[&str]) = ("ZEN-Core tone", &["svz", "bin"]);
-const SETLIST: (&str, &[&str]) = ("Setlist", &[aerophone_core::setlist::EXT]);
-const ZENOLOGY: (&str, &[&str]) = ("ZENOLOGY tone bank", &["bin"]);
+const TONE_IN: (&str, &[&str]) = (mark("ZEN-Core tone"), &["svz", "bin"]);
+const SETLIST: (&str, &[&str]) = (mark("Setlist"), &[aerophone_core::setlist::EXT]);
+const ZENOLOGY: (&str, &[&str]) = (mark("ZENOLOGY tone bank"), &["bin"]);
 
 /// Files picked to open, waiting for the app.
 static OPENED: Mutex<Vec<(Open, PathBuf)>> = Mutex::new(Vec::new());
@@ -57,6 +60,7 @@ fn on_dialog_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -
 /// Ask for a file to open for `why`; the answer comes from [`take_opened`].
 pub fn open(why: Open) {
     let (label, exts) = why.filter();
+    let label = tr(label);
     let picked =
         on_dialog_thread(move || rfd::FileDialog::new().add_filter(label, exts).pick_file());
     if let Some(p) = picked {
@@ -72,6 +76,7 @@ pub fn take_opened() -> Option<(Open, PathBuf)> {
 
 fn save_as(name: &str, (label, exts): (&'static str, &'static [&'static str])) -> Option<PathBuf> {
     let name = name.to_string();
+    let label = tr(label);
     on_dialog_thread(move || {
         rfd::FileDialog::new()
             .add_filter(label, exts)

@@ -6,6 +6,8 @@ use std::sync::Arc;
 use eframe::egui::{self, vec2, Align, Layout, RichText, Sense, Ui};
 
 use super::{theme, theme::palette, App, APP_NAME};
+use crate::i18n::tr;
+use crate::tr;
 use crate::update::{self, State};
 
 impl App {
@@ -48,17 +50,21 @@ impl App {
         let Some(r) = state.release() else { return };
         let text = match state {
             State::Downloading { done, total, .. } if total > 0 => {
-                format!("Downloading {} · {}%", r.version, done * 100 / total)
+                tr!(
+                    "Downloading {version} · {pct}%",
+                    version = r.version,
+                    pct = done * 100 / total
+                )
             }
-            State::Installing(_) => format!("Installing {}…", r.version),
-            _ if self.view.compact => format!("Update {}…", r.version),
-            _ => format!("Update available: {}…", r.version),
+            State::Installing(_) => tr!("Installing {version}…", version = r.version),
+            _ if self.view.compact => tr!("Update {version}…", version = r.version),
+            _ => tr!("Update available: {version}…", version = r.version),
         };
         ui.separator();
         let pal = palette(ui);
         if ui
             .add(egui::Button::new(RichText::new(text).size(12.0).color(pal.accent)).small())
-            .on_hover_text("See what's new and install it")
+            .on_hover_text(tr("See what's new and install it"))
             .clicked()
         {
             self.view.update = true;
@@ -82,31 +88,31 @@ impl App {
             let now = update::current_version();
             match &state {
                 State::Idle | State::Checking => {
-                    ui.label(theme::title("Software Update", 18.0));
+                    ui.label(theme::title(tr("Software Update"), 18.0));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Looking for a new version…");
+                        ui.label(tr("Looking for a new version…"));
                     });
                     ui.add_space(8.0);
-                    close = ui.button("Cancel").clicked();
+                    close = ui.button(tr("Cancel")).clicked();
                 }
                 State::UpToDate => {
-                    ui.label(theme::title("You're up to date", 18.0));
+                    ui.label(theme::title(tr("You're up to date"), 18.0));
                     ui.add_space(6.0);
-                    ui.label(format!("{APP_NAME} {now} is the latest version."));
+                    ui.label(tr!("{app} {now} is the latest version.", app = APP_NAME, now));
                     ui.add_space(10.0);
-                    close = ui.add(theme::primary(ui, "OK")).clicked();
+                    close = ui.add(theme::primary(ui, tr("OK"))).clicked();
                 }
                 State::Relaunch => {
-                    ui.label(theme::title("Relaunching…", 18.0));
+                    ui.label(theme::title(tr("Relaunching…"), 18.0));
                 }
                 State::Failed { release, message } => {
                     ui.label(theme::title(
                         if release.is_some() {
-                            "The update didn't install"
+                            tr("The update didn't install")
                         } else {
-                            "Couldn't check for updates"
+                            tr("Couldn't check for updates")
                         },
                         18.0,
                     ));
@@ -114,11 +120,11 @@ impl App {
                     ui.label(capitalised(message));
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if release.is_some() && ui.button("Download from GitHub…").clicked() {
+                        if release.is_some() && ui.button(tr("Download from GitHub…")).clicked() {
                             page = release.as_ref().map(|r| r.page.clone());
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            close = ui.add(theme::primary(ui, "Close")).clicked();
+                            close = ui.add(theme::primary(ui, tr("Close"))).clicked();
                         });
                     });
                 }
@@ -126,10 +132,10 @@ impl App {
                 | State::Downloading { release: r, .. }
                 | State::Installing(r) => {
                     ui.label(theme::title(
-                        format!("{APP_NAME} {} is available", r.version),
+                        tr!("{app} {version} is available", app = APP_NAME, version = r.version),
                         18.0,
                     ));
-                    ui.label(RichText::new(format!("You have {now}.")).color(pal.weak));
+                    ui.label(RichText::new(tr!("You have {now}.", now)).color(pal.weak));
                     ui.add_space(8.0);
                     let lines = update::note_lines(&r.notes);
                     if !lines.is_empty() {
@@ -169,20 +175,20 @@ impl App {
                             fill.set_width(rect.width() * share);
                             ui.painter().rect_filled(fill, 4.0, pal.accent);
                             ui.horizontal(|ui| {
-                                ui.label(format!(
-                                    "Downloading… {:.1} of {:.1} MB",
-                                    mb(*done),
-                                    mb(*total)
+                                ui.label(tr!(
+                                    "Downloading… {done} of {total} MB",
+                                    done = format!("{:.1}", mb(*done)),
+                                    total = format!("{:.1}", mb(*total))
                                 ));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    cancel = ui.button("Cancel").clicked();
+                                    cancel = ui.button(tr("Cancel")).clicked();
                                 });
                             });
                         }
                         State::Installing(_) => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label("Installing…");
+                                ui.label(tr("Installing…"));
                             });
                         }
                         _ => {
@@ -191,9 +197,9 @@ impl App {
                                 ui.add_space(6.0);
                             } else {
                                 ui.label(
-                                    RichText::new(format!(
-                                        "{APP_NAME} will quit and open again in the new version. \
-                                         Your settings and setlists stay as they are."
+                                    RichText::new(tr!(
+                                        "{app} will quit and open again in the new version. Your settings and setlists stay as they are.",
+                                        app = APP_NAME
                                     ))
                                     .size(12.0)
                                     .color(pal.weak),
@@ -202,13 +208,13 @@ impl App {
                             }
                             ui.horizontal(|ui| {
                                 skip = ui
-                                    .button("Skip This Version")
-                                    .on_hover_text("Don't remind me of this version")
+                                    .button(tr("Skip This Version"))
+                                    .on_hover_text(tr("Don't remind me of this version"))
                                     .clicked();
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if r.blocker.is_some() {
                                         if ui
-                                            .add(theme::primary(ui, "Download from GitHub…"))
+                                            .add(theme::primary(ui, tr("Download from GitHub…")))
                                             .clicked()
                                         {
                                             page = Some(r.page.clone());
@@ -217,14 +223,14 @@ impl App {
                                         install = ui
                                             .add_enabled(
                                                 !busy,
-                                                theme::primary(ui, "Install and Relaunch"),
+                                                theme::primary(ui, tr("Install and Relaunch")),
                                             )
                                             .on_disabled_hover_text(
-                                                "Wait for the backup or restore to finish",
+                                                tr("Wait for the backup or restore to finish"),
                                             )
                                             .clicked();
                                     }
-                                    close = ui.button("Later").clicked();
+                                    close = ui.button(tr("Later")).clicked();
                                 });
                             });
                         }
@@ -256,12 +262,12 @@ impl App {
 
     /// Settings ▸ Updates.
     pub(super) fn update_settings(&mut self, ui: &mut Ui, check: &mut bool) {
-        ui.label(theme::title("Updates", 16.0));
+        ui.label(theme::title(tr("Updates"), 16.0));
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(check, "Check for updates automatically")
-                .on_hover_text("Once a day, asks GitHub whether there's a new version. Nothing is installed without asking.");
-            if ui.button("Check Now").clicked() {
+            ui.checkbox(check, tr("Check for updates automatically"))
+                .on_hover_text(tr("Once a day, asks GitHub whether there's a new version. Nothing is installed without asking."));
+            if ui.button(tr("Check Now")).clicked() {
                 let ctx = ui.ctx().clone();
                 self.check_updates(&ctx, true);
             }

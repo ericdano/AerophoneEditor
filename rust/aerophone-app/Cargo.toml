@@ -10,6 +10,10 @@ midir = "0.11.1"
 eframe = "0.37.0"
 rfd = "0.18.0"
 directories = "6.0.0"
+# The OS language (Settings ▸ Language: System) and memory-mapped CJK
+# system fonts; both already come with eframe.
+sys-locale = "0.3.2"
+memmap2 = "0.9.12"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [[bin]]

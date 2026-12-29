@@ -22,6 +22,8 @@ use aerophone_core::scene::SceneRef;
 
 use crate::control::Action;
 use crate::editor::{Conn, Editor, Item, Mark, Target};
+use crate::i18n::{mark, tr, trn, Lang};
+use crate::tr;
 use pedals::flash_over;
 use theme::palette;
 
@@ -286,6 +288,7 @@ impl Default for App {
 impl App {
     pub fn new() -> Self {
         let prefs = prefs::Prefs::load();
+        apply_language(prefs.lang);
         App {
             ed: Editor::new(),
             view: View {
@@ -405,9 +408,9 @@ impl App {
             return;
         }
         if self.ed.comparing() {
-            return self
-                .ed
-                .warn("Showing the original (B): switch back to A to save your edits.");
+            return self.ed.warn(tr(
+                "Showing the original (B): switch back to A to save your edits.",
+            ));
         }
         let slot = match self.ed.current_scene() {
             Some(SceneRef::User(n)) => n - 1,
@@ -458,14 +461,14 @@ impl App {
             let online = self.ed.scene.is_loaded();
             let r = ui
                 .add_enabled(online, egui::Button::new("◀"))
-                .on_hover_text("Previous scene (⌘[)");
+                .on_hover_text(tr("Previous scene (⌘[)"));
             flash_over(ui, r.rect, self.flash(|a| a == Action::PrevScene));
             if r.clicked() {
                 self.ed.step_scene(-1);
             }
             let r = ui
                 .add_enabled(online, egui::Button::new("▶"))
-                .on_hover_text("Next scene (⌘])");
+                .on_hover_text(tr("Next scene (⌘])"));
             flash_over(ui, r.rect, self.flash(|a| a == Action::NextScene));
             if r.clicked() {
                 self.ed.step_scene(1);
@@ -502,18 +505,18 @@ impl App {
                         .font(egui::FontId::new(20.0, theme::semibold()))
                         .frame(egui::Frame::NONE)
                         .desired_width(230.0)
-                        .hint_text("Scene name"),
+                        .hint_text(tr("Scene name")),
                 );
                 if r.changed() {
                     self.ed.rename_scene(&name);
                 }
-                r.on_hover_text("Scene name — click to rename");
+                r.on_hover_text(tr("Scene name — click to rename"));
                 if self.ed.comparing() {
                     theme::dot(ui, pal.amber, 8.0);
-                    ui.label(RichText::new("original").color(pal.amber).size(12.0));
+                    ui.label(RichText::new(tr("original")).color(pal.amber).size(12.0));
                 } else if self.ed.dirty {
                     theme::dot(ui, pal.amber, 8.0);
-                    ui.label(RichText::new("edited").color(pal.amber).size(12.0));
+                    ui.label(RichText::new(tr("edited")).color(pal.amber).size(12.0));
                 }
                 self.ab_toggle(ui);
             } else {
@@ -525,12 +528,12 @@ impl App {
                     let below = ui.max_rect().bottom();
                     ui.menu_button("☰", |ui| self.menu_contents(ui, below))
                         .response
-                        .on_hover_text("Menu");
+                        .on_hover_text(tr("Menu"));
                 }
                 let dark = ui.visuals().dark_mode;
                 if ui
                     .button(if dark { "☀" } else { "☾" })
-                    .on_hover_text("Light / dark (View ▸ Appearance can follow the system)")
+                    .on_hover_text(tr("Light / dark (View ▸ Appearance can follow the system)"))
                     .clicked()
                 {
                     let t = if dark {
@@ -543,8 +546,8 @@ impl App {
                 }
                 if online {
                     if ui
-                        .add(theme::primary(ui, "Save…"))
-                        .on_hover_text("Store this scene in a user slot (⌘S)")
+                        .add(theme::primary(ui, tr("Save…")))
+                        .on_hover_text(tr("Store this scene in a user slot (⌘S)"))
                         .clicked()
                     {
                         self.open_save();
@@ -552,7 +555,7 @@ impl App {
                     let redo = self.ed.redo.last().map(|e| e.label.clone());
                     if ui
                         .add_enabled(redo.is_some(), egui::Button::new("↷"))
-                        .on_hover_text(format!("Redo {} (⇧⌘Z)", redo.unwrap_or_default()))
+                        .on_hover_text(tr!("Redo {what} (⇧⌘Z)", what = redo.unwrap_or_default()))
                         .clicked()
                     {
                         self.ed.redo();
@@ -560,7 +563,7 @@ impl App {
                     let undo = self.ed.undo.last().map(|e| e.label.clone());
                     if ui
                         .add_enabled(undo.is_some(), egui::Button::new("↶"))
-                        .on_hover_text(format!("Undo {} (⌘Z)", undo.unwrap_or_default()))
+                        .on_hover_text(tr!("Undo {what} (⌘Z)", what = undo.unwrap_or_default()))
                         .clicked()
                     {
                         self.ed.undo();
@@ -570,15 +573,7 @@ impl App {
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let tabs = [
-                (Tab::Live, "Live"),
-                (Tab::Scene, "Scene"),
-                (Tab::Part, "Parts"),
-                (Tab::Effects, "Effects"),
-                (Tab::Controllers, "Controllers"),
-                (Tab::Tone, "Tone"),
-                (Tab::System, "System"),
-            ];
+            let tabs = tab_labels();
             widgets::segmented(ui, &mut self.view.tab, &tabs);
         });
     }
@@ -624,7 +619,7 @@ impl App {
                     ui.menu_button("☰", |ui| self.menu_contents(ui, below));
                 }
                 if loaded {
-                    if ui.add(theme::primary(ui, "Save…")).clicked() {
+                    if ui.add(theme::primary(ui, tr("Save…"))).clicked() {
                         self.open_save();
                     }
                     let redo = !self.ed.redo.is_empty();
@@ -655,15 +650,7 @@ impl App {
                 .id_salt("tabs")
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
-                    let tabs = [
-                        (Tab::Live, "Live"),
-                        (Tab::Scene, "Scene"),
-                        (Tab::Part, "Parts"),
-                        (Tab::Effects, "Effects"),
-                        (Tab::Controllers, "Controllers"),
-                        (Tab::Tone, "Tone"),
-                        (Tab::System, "System"),
-                    ];
+                    let tabs = tab_labels();
                     let before = self.view.tab;
                     widgets::segmented(ui, &mut self.view.tab, &tabs);
                     if self.view.tab != before {
@@ -716,16 +703,19 @@ impl App {
                                     .min_size(vec2(26.0, 0.0)),
                             )
                             .on_hover_text(if b {
-                                "B: the scene as loaded or last saved (⌘B)"
+                                tr("B: the scene as loaded or last saved (⌘B)")
                             } else {
-                                "A: your edits (⌘B)"
+                                tr("A: your edits (⌘B)")
                             });
                         if r.clicked() && !sel {
                             flip = true;
                         }
                         r.context_menu(|ui| {
                             if ui
-                                .add_enabled(!on_b, egui::Button::new("Use Current as Original"))
+                                .add_enabled(
+                                    !on_b,
+                                    egui::Button::new(tr("Use Current as Original")),
+                                )
                                 .clicked()
                             {
                                 snapshot = true;
@@ -736,7 +726,7 @@ impl App {
                 });
             });
         r.response
-            .on_hover_text("Compare your edits (A) with the original (B)");
+            .on_hover_text(tr("Compare your edits (A) with the original (B)"));
         let ctx = ui.ctx().clone();
         if flip {
             self.run_command(&ctx, Command::Compare);
@@ -759,7 +749,7 @@ impl App {
             Some(SceneRef::Preset { category, program }) => {
                 format!("P{category:02}-{program:02}")
             }
-            _ => "Scenes".into(),
+            _ => tr("Scenes").into(),
         };
         let text = if with_name && loaded {
             format!("☰ {badge}  {}", self.ed.scene_name())
@@ -781,12 +771,12 @@ impl App {
     fn sheet(&mut self, ui: &mut Ui, sheet: Sheet) {
         ui.horizontal(|ui| {
             let title = match sheet {
-                Sheet::Scenes => "Scenes",
-                Sheet::Setlist => "Setlist",
+                Sheet::Scenes => tr("Scenes"),
+                Sheet::Setlist => tr("Setlist"),
             };
             ui.label(theme::title(title, 18.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(theme::primary(ui, "Done")).clicked() {
+                if ui.add(theme::primary(ui, tr("Done"))).clicked() {
                     self.view.sheet = None;
                 }
             });
@@ -816,7 +806,7 @@ impl App {
             let side = 96.0;
             let r = ui.add_enabled(
                 n > 0,
-                egui::Button::new("◀ Previous").min_size(vec2(side, h)),
+                egui::Button::new(format!("◀ {}", tr("Previous"))).min_size(vec2(side, h)),
             );
             flash_over(ui, r.rect, self.flash(|a| a == Action::PrevEntry));
             if r.clicked() {
@@ -828,10 +818,13 @@ impl App {
                 egui::Button::new(RichText::new(label).family(theme::semibold())).truncate(),
             );
             flash_over(ui, r.rect, self.flash(Action::is_setlist) * 0.6);
-            if r.on_hover_text("Show the setlist").clicked() {
+            if r.on_hover_text(tr("Show the setlist")).clicked() {
                 self.view.sheet = Some(Sheet::Setlist);
             }
-            let r = ui.add_enabled(n > 0, egui::Button::new("Next ▶").min_size(vec2(side, h)));
+            let r = ui.add_enabled(
+                n > 0,
+                egui::Button::new(format!("{} ▶", tr("Next"))).min_size(vec2(side, h)),
+            );
             flash_over(ui, r.rect, self.flash(|a| a == Action::NextEntry));
             if r.clicked() {
                 self.ed.playlist_step(1);
@@ -848,14 +841,14 @@ impl App {
             widgets::segmented(
                 ui,
                 &mut self.view.lib_user,
-                &[(true, "User"), (false, "Presets")],
+                &[(true, tr("User")), (false, tr("Presets"))],
             );
             fav_chip(ui, &mut self.view.lib_fav);
             if self.view.tab == Tab::Live && !self.view.compact {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .button("«")
-                        .on_hover_text("Hide the scene list")
+                        .on_hover_text(tr("Hide the scene list"))
                         .clicked()
                     {
                         self.set_live_panels(false, self.prefs.live_setlist);
@@ -869,7 +862,7 @@ impl App {
             ui,
             "lib_tag",
             &mut self.view.lib_search,
-            "Search scenes or tags",
+            tr("Search scenes or tags"),
             &mut self.view.lib_tag,
             &tags,
         );
@@ -902,7 +895,7 @@ impl App {
                 })
                 .collect();
             if rows.is_empty() && filtered {
-                no_marks(ui, "scene");
+                no_marks(ui, tr("Nothing here yet. Right-click (or long-press) a scene to add it to your favorites or give it tags."));
             }
             egui::ScrollArea::vertical()
                 .id_salt("lib_user")
@@ -930,7 +923,7 @@ impl App {
                         r.context_menu(|ui| {
                             self.mark_menu(ui, item, &name, &name);
                             ui.separator();
-                            if ui.button("Save current scene here…").clicked() {
+                            if ui.button(tr("Save current scene here…")).clicked() {
                                 self.view.save_scene = Some(SaveScene {
                                     slot: n,
                                     name: self.ed.scene_name(),
@@ -948,10 +941,10 @@ impl App {
                 })
                 .collect();
             if rows.is_empty() && q.is_empty() && !filtered {
-                ui.label(RichText::new("Preset names load after connecting…").color(pal.weak));
+                ui.label(RichText::new(tr("Preset names load after connecting…")).color(pal.weak));
             }
             if rows.is_empty() && filtered {
-                no_marks(ui, "scene");
+                no_marks(ui, tr("Nothing here yet. Right-click (or long-press) a scene to add it to your favorites or give it tags."));
             }
             egui::ScrollArea::vertical()
                 .id_salt("lib_preset")
@@ -996,18 +989,22 @@ impl App {
                 "Ctrl+"
             };
             if ui
-                .add_enabled(online, egui::Button::new("Import…"))
-                .on_hover_text(format!(
+                .add_enabled(online, egui::Button::new(tr("Import…")))
+                .on_hover_text(tr!(
                     "Load a .syx scene into the {dev}, not stored until you save ({shortcut}O)",
-                    dev = self.ed.device_name()
+                    dev = self.ed.device_name(),
+                    shortcut
                 ))
                 .clicked()
             {
                 run = Some(Command::Import);
             }
             if ui
-                .add_enabled(self.ed.scene.is_loaded(), egui::Button::new("Export…"))
-                .on_hover_text(format!("Save this scene as a .syx file ({shortcut}E)"))
+                .add_enabled(self.ed.scene.is_loaded(), egui::Button::new(tr("Export…")))
+                .on_hover_text(tr!(
+                    "Save this scene as a .syx file ({shortcut}E)",
+                    shortcut
+                ))
                 .clicked()
             {
                 run = Some(Command::Export);
@@ -1015,11 +1012,11 @@ impl App {
             if ui
                 .add_enabled(
                     online && !self.ed.library_busy(),
-                    egui::Button::new("Back Up…"),
+                    egui::Button::new(tr("Back Up…")),
                 )
-                .on_hover_text(
+                .on_hover_text(tr(
                     "Save your user scenes, user tones and System settings to one .syx file",
-                )
+                ))
                 .clicked()
             {
                 run = Some(Command::Backup);
@@ -1027,11 +1024,11 @@ impl App {
             if ui
                 .add_enabled(
                     online && !self.ed.library_busy(),
-                    egui::Button::new("Restore…"),
+                    egui::Button::new(tr("Restore…")),
                 )
-                .on_hover_text(format!(
-                    "Write scenes, tones or System settings from a .syx backup back to the {}",
-                    self.ed.device_name()
+                .on_hover_text(tr!(
+                    "Write scenes, tones or System settings from a .syx backup back to the {dev}",
+                    dev = self.ed.device_name()
                 ))
                 .clicked()
             {
@@ -1048,18 +1045,18 @@ impl App {
     fn mark_menu(&mut self, ui: &mut Ui, item: Item, name: &str, title: &str) {
         let mark = self.ed.mark(item, name).cloned().unwrap_or_default();
         let star = if mark.star {
-            "Remove from Favorites"
+            tr("Remove from Favorites").to_string()
         } else {
-            "★ Add to Favorites"
+            format!("★ {}", tr("Add to Favorites"))
         };
         if ui.button(star).clicked() {
             self.ed.toggle_favorite(item, name);
             ui.close();
         }
         let tags = if mark.tags.is_empty() {
-            "Tags…".to_string()
+            tr("Tags…").to_string()
         } else {
-            format!("Tags… ({})", mark.tags.join(", "))
+            format!("{} ({})", tr("Tags…"), mark.tags.join(", "))
         };
         if ui.button(tags).clicked() {
             self.view.tag_edit = Some(TagEdit {
@@ -1085,13 +1082,13 @@ impl App {
         let modal = self.typing_modal(ctx, id).show(ctx, |ui| {
             ui.set_width(320.0_f32.min(ui.available_width()));
             ui.label(theme::title(
-                format!("Tags for \u{201c}{}\u{201d}", te.title),
+                tr!("Tags for “{name}”", name = te.title),
                 16.0,
             ));
             ui.add_space(6.0);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut te.text)
-                    .hint_text("e.g. lead, ballad, gig")
+                    .hint_text(tr("e.g. lead, ballad, gig"))
                     .desired_width(f32::INFINITY),
             );
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -1117,10 +1114,10 @@ impl App {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     done = Some(false);
                 }
-                if ui.add(theme::primary(ui, "Save")).clicked() || enter {
+                if ui.add(theme::primary(ui, tr("Save"))).clicked() || enter {
                     done = Some(true);
                 }
             });
@@ -1151,34 +1148,39 @@ impl App {
         let mut pick = None;
         let mut run = None;
         ui.horizontal(|ui| {
-            if !self.view.compact && ui.button("»").on_hover_text("Hide the setlist").clicked() {
+            if !self.view.compact
+                && ui
+                    .button("»")
+                    .on_hover_text(tr("Hide the setlist"))
+                    .clicked()
+            {
                 self.set_live_panels(self.prefs.live_library, false);
             }
-            ui.label(theme::section(ui, "Setlist"));
+            ui.label(theme::section(ui, tr("Setlist")));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button("⋯", |ui| {
-                    if ui.button("New setlist…").clicked() {
+                    if ui.button(tr("New setlist…")).clicked() {
                         self.view.pl_name = Some((None, String::new()));
                     }
-                    if ui.button("Rename…").clicked() {
+                    if ui.button(tr("Rename…")).clicked() {
                         let pl = &self.ed.playlist;
                         self.view.pl_name = Some((Some(pl.current), pl.list_name().to_string()));
                     }
                     ui.separator();
-                    if ui.button("Import setlist…").clicked() {
+                    if ui.button(tr("Import setlist…")).clicked() {
                         run = Some(Command::ImportSetlist);
                     }
                     if ui
-                        .add_enabled(n > 0, egui::Button::new("Export setlist…"))
+                        .add_enabled(n > 0, egui::Button::new(tr("Export setlist…")))
                         .clicked()
                     {
                         run = Some(Command::ExportSetlist);
                     }
                     ui.separator();
-                    ui.menu_button("Row size", |ui| {
+                    ui.menu_button(tr("Row size"), |ui| {
                         for (s, label) in prefs::SetlistSize::ALL {
                             if ui
-                                .selectable_label(self.prefs.setlist_size == s, label)
+                                .selectable_label(self.prefs.setlist_size == s, tr(label))
                                 .clicked()
                             {
                                 self.prefs.setlist_size = s;
@@ -1187,12 +1189,14 @@ impl App {
                         }
                     });
                     ui.separator();
-                    if ui.button("Delete setlist…").clicked() {
+                    if ui.button(tr("Delete setlist…")).clicked() {
                         self.view.pl_confirm = Some(PlConfirm::Delete(self.ed.playlist.current));
                     }
                 })
                 .response
-                .on_hover_text("New, rename, import, export or delete setlists; row size");
+                .on_hover_text(tr(
+                    "New, rename, import, export or delete setlists; row size",
+                ));
                 let pl = &self.ed.playlist;
                 ui.spacing_mut().combo_width = ui.available_width();
                 egui::ComboBox::from_id_salt("setlist")
@@ -1216,23 +1220,39 @@ impl App {
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let sel_w = 64.0;
+            // As wide as its label needs (longer in German), at least 64 pt:
+            // a wider button than planned would push the panel wider.
+            let label = ui
+                .fonts_mut(|f| {
+                    f.layout_no_wrap(
+                        tr("Select").to_string(),
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        Color32::WHITE,
+                    )
+                })
+                .size()
+                .x;
+            let sel_w = (label + 2.0 * ui.spacing().button_padding.x + 2.0).max(64.0);
             let w = ui.available_width() - sel_w - ui.spacing().item_spacing.x;
             if ui
                 .add_enabled(
                     self.ed.scene.is_loaded(),
-                    egui::Button::new("+  Add current scene").min_size(vec2(w, 28.0)),
+                    egui::Button::new(format!("+  {}", tr("Add current scene")))
+                        .min_size(vec2(w, 28.0)),
                 )
-                .on_hover_text("Keep a copy of the scene playing now at the end of this setlist")
+                .on_hover_text(tr(
+                    "Keep a copy of the scene playing now at the end of this setlist",
+                ))
                 .clicked()
             {
                 self.ed.playlist_add();
             }
             let r = ui.add_enabled(
                 n > 0,
-                egui::Button::selectable(self.view.pl_select, "Select").min_size(vec2(sel_w, 28.0)),
+                egui::Button::selectable(self.view.pl_select, tr("Select"))
+                    .min_size(vec2(sel_w, 28.0)),
             );
-            if r.on_hover_text("Choose entries to remove").clicked() {
+            if r.on_hover_text(tr("Choose entries to remove")).clicked() {
                 self.view.pl_select = !self.view.pl_select;
                 self.view.pl_selected.clear();
             }
@@ -1243,14 +1263,14 @@ impl App {
         if self.view.pl_select {
             let k = self.view.pl_selected.len();
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("All").clicked() {
+                if ui.small_button(tr("All")).clicked() {
                     self.view.pl_selected = (0..n).collect();
                 }
-                if ui.small_button("None").clicked() {
+                if ui.small_button(tr("None")).clicked() {
                     self.view.pl_selected.clear();
                 }
                 if ui
-                    .add_enabled(k > 0, egui::Button::new(format!("Remove {k}")).small())
+                    .add_enabled(k > 0, egui::Button::new(tr!("Remove {k}", k)).small())
                     .clicked()
                 {
                     let which: Vec<usize> = self.view.pl_selected.iter().copied().collect();
@@ -1259,7 +1279,10 @@ impl App {
                     self.view.pl_select = false;
                 }
                 if ui
-                    .add(egui::Button::new(RichText::new("Clear setlist…").color(pal.bad)).small())
+                    .add(
+                        egui::Button::new(RichText::new(tr("Clear setlist…")).color(pal.bad))
+                            .small(),
+                    )
                     .clicked()
                 {
                     self.view.pl_confirm = Some(PlConfirm::Clear);
@@ -1277,10 +1300,9 @@ impl App {
             .show(ui, |ui| {
                 if n == 0 {
                     ui.label(
-                        RichText::new(
-                            "Pick a scene in the library, set it up, then Add current scene. \
-                             Repeat for each song.",
-                        )
+                        RichText::new(tr(
+                            "Pick a scene in the library, set it up, then Add current scene. Repeat for each song.",
+                        ))
                         .color(pal.weak),
                     );
                 }
@@ -1331,38 +1353,38 @@ impl App {
                         r.scroll_to_me(Some(Align::Center));
                     }
                     r.on_hover_text(if self.view.pl_select {
-                        "Click to select"
+                        tr("Click to select")
                     } else if pending {
-                        "Edited: stored in an empty user scene when you pick it"
+                        tr("Edited: stored in an empty user scene when you pick it")
                     } else {
-                        "Pick to play (right-click for more)"
+                        tr("Pick to play (right-click for more)")
                     })
                     .context_menu(|ui| {
-                        if ui.button("Song name…").clicked() {
+                        if ui.button(tr("Song name…")).clicked() {
                             self.view.pl_song = Some((i, song.clone()));
                             ui.close();
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(i > 0, egui::Button::new("Move up"))
+                            .add_enabled(i > 0, egui::Button::new(tr("Move up")))
                             .clicked()
                         {
                             act = Some((i, -1));
                         }
                         if ui
-                            .add_enabled(i + 1 < n, egui::Button::new("Move down"))
+                            .add_enabled(i + 1 < n, egui::Button::new(tr("Move down")))
                             .clicked()
                         {
                             act = Some((i, 1));
                         }
                         if ui
-                            .add_enabled(can_revert, egui::Button::new("Revert to original scene"))
+                            .add_enabled(can_revert, egui::Button::new(tr("Revert to original scene")))
                             .clicked()
                         {
                             act = Some((i, 2));
                         }
                         ui.separator();
-                        if ui.button("Remove from setlist").clicked() {
+                        if ui.button(tr("Remove from setlist")).clicked() {
                             act = Some((i, 3));
                         }
                     });
@@ -1391,24 +1413,30 @@ impl App {
                     String::new()
                 } else {
                     let names: Vec<&str> = k.iter().map(|&k| prefs::key_label(k)).collect();
-                    format!("Keys: {}", names.join(", "))
+                    tr!("Keys: {keys}", keys = names.join(", "))
                 }
             };
-            let r = ui.add_enabled(has, egui::Button::new("◀  Previous").min_size(size));
+            let r = ui.add_enabled(
+                has,
+                egui::Button::new(format!("◀  {}", tr("Previous"))).min_size(size),
+            );
             flash_over(ui, r.rect, self.flash(|a| a == Action::PrevEntry));
             if r.on_hover_text(keys(Action::PrevEntry)).clicked() {
                 self.ed.playlist_step(-1);
             }
-            let r = ui.add_enabled(has, egui::Button::new("Next  ▶").min_size(size));
+            let r = ui.add_enabled(
+                has,
+                egui::Button::new(format!("{}  ▶", tr("Next"))).min_size(size),
+            );
             flash_over(ui, r.rect, self.flash(|a| a == Action::NextEntry));
             if r.on_hover_text(keys(Action::NextEntry)).clicked() {
                 self.ed.playlist_step(1);
             }
         });
         ui.label(
-            RichText::new(
+            RichText::new(tr(
                 "Edited entries are stored in empty user scenes from U12-50 down when you pick them.",
-            )
+            ))
             .size(11.0)
             .color(pal.weak),
         );
@@ -1449,7 +1477,7 @@ impl App {
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     done = Some(false);
                 }
                 if ui.add(theme::primary(ui, ok)).clicked() || enter {
@@ -1470,15 +1498,15 @@ impl App {
     fn setlist_dialogs(&mut self, ctx: &egui::Context) {
         if let Some((which, mut name)) = self.view.pl_name.take() {
             let (title, ok) = if which.is_some() {
-                ("Rename setlist", "Rename")
+                (tr("Rename setlist"), tr("Rename"))
             } else {
-                ("New setlist", "Create")
+                (tr("New setlist"), tr("Create"))
             };
             let done = self.name_dialog(
                 ctx,
                 "setlist_name",
                 title,
-                "e.g. Friday at Blue Note",
+                tr("e.g. Friday at Blue Note"),
                 ok,
                 &mut name,
             );
@@ -1493,9 +1521,9 @@ impl App {
             let done = self.name_dialog(
                 ctx,
                 "song_name",
-                "Song name",
-                "e.g. Autumn Leaves",
-                "OK",
+                tr("Song name"),
+                tr("e.g. Autumn Leaves"),
+                tr("OK"),
                 &mut song,
             );
             match done {
@@ -1508,22 +1536,22 @@ impl App {
             let pl = &self.ed.playlist;
             let (title, text, ok) = match c {
                 PlConfirm::Clear => (
-                    "Clear setlist?",
-                    format!(
-                        "Remove all {} entries from \"{}\"? The scenes on the Aerophone aren't changed.",
-                        pl.entries().len(),
-                        pl.list_name()
+                    tr("Clear setlist?"),
+                    tr!(
+                        "Remove all {n} entries from \"{name}\"? The scenes on the Aerophone aren't changed.",
+                        n = pl.entries().len(),
+                        name = pl.list_name()
                     ),
-                    "Clear",
+                    tr("Clear"),
                 ),
                 PlConfirm::Delete(l) => (
-                    "Delete setlist?",
-                    format!(
-                        "Delete \"{}\" and its {} entries? The scenes on the Aerophone aren't changed.",
-                        pl.lists.get(l).map_or("", |x| x.name.as_str()),
-                        pl.lists.get(l).map_or(0, |x| x.entries.len())
+                    tr("Delete setlist?"),
+                    tr!(
+                        "Delete \"{name}\" and its {n} entries? The scenes on the Aerophone aren't changed.",
+                        name = pl.lists.get(l).map_or("", |x| x.name.as_str()),
+                        n = pl.lists.get(l).map_or(0, |x| x.entries.len())
                     ),
-                    "Delete",
+                    tr("Delete"),
                 ),
             };
             let mut done = None;
@@ -1534,7 +1562,7 @@ impl App {
                 ui.label(text);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         done = Some(false);
                     }
                     if ui.add(theme::primary(ui, ok)).clicked() {
@@ -1568,9 +1596,9 @@ impl App {
                 Conn::Online(_) if self.ed.is_demo() => (
                     pal.amber,
                     if self.view.compact {
-                        "Demo mode · nothing is sent over MIDI".to_string()
+                        tr("Demo mode · nothing is sent over MIDI").to_string()
                     } else {
-                        "Demo mode · simulated AE-30, nothing is sent over MIDI".to_string()
+                        tr("Demo mode · simulated AE-30, nothing is sent over MIDI").to_string()
                     },
                 ),
                 Conn::Online(id) => (
@@ -1579,9 +1607,9 @@ impl App {
                         .replace("Ae30", "AE-30")
                         .replace("Ae20", "AE-20"),
                 ),
-                Conn::Connecting => (pal.amber, "Connecting…".into()),
-                Conn::Offline => (pal.weak, "Not connected".into()),
-                Conn::Failed(_) => (pal.bad, "Connection failed".into()),
+                Conn::Connecting => (pal.amber, tr("Connecting…").into()),
+                Conn::Offline => (pal.weak, tr("Not connected").into()),
+                Conn::Failed(_) => (pal.bad, tr("Connection failed").into()),
             };
             theme::dot(ui, color, 9.0);
             ui.label(RichText::new(text).size(12.0));
@@ -1590,19 +1618,22 @@ impl App {
             }
             let job = if let Some(p) = self.ed.backup_progress() {
                 let what = if self.ed.backup.as_ref().is_some_and(|b| b.zenology) {
-                    "ZENOLOGY export"
+                    tr("ZENOLOGY export")
                 } else {
-                    "Backup"
+                    tr("Backup")
                 };
                 Some((what, p, self.ed.backup_eta(), true))
             } else {
                 self.ed
                     .restore_progress()
-                    .map(|p| ("Restoring", p, self.ed.restore_eta(), false))
+                    .map(|p| (tr("Restoring"), p, self.ed.restore_eta(), false))
             };
             if let Some((what, (done, total), eta, backup)) = job {
                 let eta = eta
-                    .map(|d| format!(", ~{}:{:02} left", d.as_secs() / 60, d.as_secs() % 60))
+                    .map(|d| {
+                        let time = format!("{}:{:02}", d.as_secs() / 60, d.as_secs() % 60);
+                        format!(", {}", tr!("~{time} left", time))
+                    })
                     .unwrap_or_default();
                 // Bar and text drawn separately, so the text is always in
                 // the theme's text colour.
@@ -1617,7 +1648,7 @@ impl App {
                         .size(12.0)
                         .color(pal.text),
                 );
-                if ui.small_button("Cancel").clicked() {
+                if ui.small_button(tr("Cancel")).clicked() {
                     if backup {
                         self.ed.cancel_backup();
                     } else {
@@ -1659,14 +1690,14 @@ impl App {
                 );
                 let cents = i32::from(bend) * 100 / 4096;
                 let bend_text = if at.elapsed() < live && bend != 0 {
-                    format!("Bend {cents:+}")
+                    format!("{} {cents:+}", tr("Bend"))
                 } else {
-                    "Bend".into()
+                    tr("Bend").into()
                 };
                 ui.label(RichText::new(bend_text).size(12.0).color(pal.weak))
-                    .on_hover_text(
+                    .on_hover_text(tr(
                         "Pitch bend the Aerophone sends (bite, wheel), as a share of the bend range",
-                    );
+                    ));
                 ui.add_space(10.0);
 
                 // Breath: CC2 or CC11.
@@ -1680,7 +1711,7 @@ impl App {
                 }
                 let note = self.ed.note.map(note_name).unwrap_or_default();
                 ui.label(
-                    RichText::new(format!("Breath {note}"))
+                    RichText::new(format!("{} {note}", tr("Breath")))
                         .size(12.0)
                         .color(pal.weak),
                 );
@@ -1700,22 +1731,22 @@ impl App {
                 ui.set_width(width);
                 ui.vertical_centered(|ui| {
                     ui.label(theme::title(APP_NAME, 24.0));
-                    ui.label(RichText::new("For the Roland Aerophone Pro AE-30 and Aerophone AE-20").color(pal.weak));
+                    ui.label(RichText::new(tr("For the Roland Aerophone Pro AE-30 and Aerophone AE-20")).color(pal.weak));
                     ui.add_space(14.0);
                     match &self.ed.conn {
                         Conn::Connecting => {
                             ui.spinner();
-                            ui.label("Looking for the Aerophone…");
+                            ui.label(tr("Looking for the Aerophone…"));
                         }
                         Conn::Failed(e) => {
                             let headline = if e.starts_with("no MIDI") {
-                                "The Aerophone isn't showing up. Is it switched on and connected by USB or Bluetooth?"
+                                tr("The Aerophone isn't showing up. Is it switched on and connected by USB or Bluetooth?")
                             } else {
-                                "The Aerophone didn't answer."
+                                tr("The Aerophone didn't answer.")
                             };
                             ui.label(RichText::new(headline).color(pal.bad));
-                            ui.label(RichText::new("The editor connects by itself as soon as it appears.").size(12.0).color(pal.weak));
-                            ui.collapsing("Details", |ui| {
+                            ui.label(RichText::new(tr("The editor connects by itself as soon as it appears.")).size(12.0).color(pal.weak));
+                            egui::CollapsingHeader::new(tr("Details")).id_salt("conn_details").show(ui, |ui| {
                                 ui.label(RichText::new(e).size(11.5).color(pal.weak));
                             });
                         }
@@ -1724,32 +1755,31 @@ impl App {
                     ui.add_space(8.0);
                     let ports = crate::midi::list_ports().map(|(i, _)| i).unwrap_or_default();
                     ui.horizontal(|ui| {
-                        ui.label("Port");
+                        ui.label(tr("Port"));
                         egui::ComboBox::from_id_salt("port")
-                            .selected_text(self.view.port.clone().unwrap_or_else(|| "Find automatically".into()))
+                            .selected_text(self.view.port.clone().unwrap_or_else(|| tr("Find automatically").into()))
                             .width(240f32.min(width - 60.0))
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.view.port, None, "Find automatically");
+                                ui.selectable_value(&mut self.view.port, None, tr("Find automatically"));
                                 for p in ports {
                                     ui.selectable_value(&mut self.view.port, Some(p.clone()), p);
                                 }
                             });
                     });
                     ui.add_space(8.0);
-                    if ui.add(theme::primary(ui, "Connect")).clicked() {
+                    if ui.add(theme::primary(ui, tr("Connect"))).clicked() {
                         self.connect(ui.ctx());
                     }
                     ui.add_space(6.0);
                     if ui
-                        .button("Try Demo")
-                        .on_hover_text("Explore every screen with a simulated AE-30. Nothing is sent over MIDI.")
+                        .button(tr("Try Demo"))
+                        .on_hover_text(tr("Explore every screen with a simulated AE-30. Nothing is sent over MIDI."))
                         .clicked()
                     {
                         self.connect_demo(ui.ctx());
                     }
                     ui.add_space(12.0);
-                    let help = "Connect the Aerophone by USB. If it doesn't show up, set its USB Driver to \
-                                Generic (Menu ▸ System ▸ USB). Close Roland's phone app first.";
+                    let help = tr("Connect the Aerophone by USB. If it doesn't show up, set its USB Driver to Generic (Menu ▸ System ▸ USB). Close Roland's phone app first.");
                     ui.label(
                         RichText::new(help)
                         .size(12.0)
@@ -1768,14 +1798,15 @@ impl App {
         };
         let mut open = true;
         let current = self.ed.part_tone(part);
-        egui::Window::new(format!("Tone for Part {part}"))
+        egui::Window::new(tr!("Tone for Part {part}", part))
+            .id(egui::Id::unique("tone_picker"))
             .open(&mut open)
             .default_size(vec2(460.0, 560.0))
             .collapsible(false)
             .show(ctx, |ui| {
                 let pal = palette(ui);
                 ui.label(
-                    RichText::new("Click a tone to hear it right away. Your scene isn't stored until you save.")
+                    RichText::new(tr("Click a tone to hear it right away. Your scene isn't stored until you save."))
                         .size(12.0)
                         .color(pal.weak),
                 );
@@ -1786,7 +1817,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     for (i, b) in TONE_BANKS.iter().enumerate() {
                         let sel = self.view.picker_bank == i && !filtered;
-                        if ui.selectable_label(sel, b.0).clicked() {
+                        if ui.selectable_label(sel, tr(b.0)).clicked() {
                             self.view.picker_bank = i;
                             self.view.picker_fav = false;
                             self.view.picker_tag = None;
@@ -1799,7 +1830,7 @@ impl App {
                     ui,
                     "picker_tag",
                     &mut self.view.picker_search,
-                    "Search tones, categories or tags",
+                    tr("Search tones, categories or tags"),
                     &mut self.view.picker_tag,
                     &tags,
                 );
@@ -1810,7 +1841,7 @@ impl App {
                 }
                 if self.ed.tone_names_unknown && wants_user {
                     ui.label(
-                        RichText::new("Tone names can't be read over this Bluetooth connection; connect by USB to see them.")
+                        RichText::new(tr("Tone names can't be read over this Bluetooth connection; connect by USB to see them."))
                             .small()
                             .color(pal.weak),
                     );
@@ -1848,7 +1879,7 @@ impl App {
                     })
                     .collect();
                 if items.is_empty() && filtered {
-                    no_marks(ui, "tone");
+                    no_marks(ui, tr("Nothing here yet. Right-click (or long-press) a tone to add it to your favorites or give it tags."));
                 }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -1896,13 +1927,13 @@ impl App {
                         bank: (71, 8 + (i / 128) as u8, (i % 128) as u8),
                         item: Item::UserTone(i as u16),
                         name: if unknown {
-                            format!("User Tone {:03}", i + 1)
+                            tr!("User Tone {n}", n = format!("{:03}", i + 1))
                         } else {
                             n.clone()
                         },
                         key_name: n.clone(),
                         cat: if labelled {
-                            "User".into()
+                            tr("User").into()
                         } else {
                             String::new()
                         },
@@ -1924,7 +1955,7 @@ impl App {
                     name: n.clone(),
                     key_name: String::new(),
                     cat: if labelled {
-                        bank_name.to_string()
+                        tr(bank_name).to_string()
                     } else {
                         cats.get(i).cloned().unwrap_or_default()
                     },
@@ -1954,7 +1985,7 @@ impl App {
             Err(e) => {
                 return self
                     .ed
-                    .warn(format!("Couldn't read {}: {e}", path.display()))
+                    .warn(tr!("Couldn't read {path}: {e}", path = path.display(), e))
             }
         };
         let tones: Vec<_> = aerophone_core::syx::read_backup(&bytes)
@@ -1963,9 +1994,9 @@ impl App {
             .filter(|(_, t)| t.is_loaded())
             .collect();
         if tones.is_empty() {
-            return self.ed.warn(
+            return self.ed.warn(tr(
                 "That file has no user tones in it (back up with User tones ticked to get them).",
-            );
+            ));
         }
         let name = path
             .file_name()
@@ -1980,7 +2011,7 @@ impl App {
             Err(e) => {
                 return self
                     .ed
-                    .warn(format!("Couldn't read {}: {e}", path.display()))
+                    .warn(tr!("Couldn't read {path}: {e}", path = path.display(), e))
             }
         };
         let file = aerophone_core::syx::read_backup(&bytes);
@@ -1994,9 +2025,9 @@ impl App {
             .filter(|(_, img)| img.is_loaded())
             .collect();
         if scenes.is_empty() && file.tones.is_empty() && file.system.is_none() {
-            return self.ed.warn(
+            return self.ed.warn(tr(
                 "That file has no complete Aerophone scenes, tones or System settings in it.",
-            );
+            ));
         }
         let original = scenes
             .iter()
@@ -2084,51 +2115,49 @@ impl App {
         });
         let tones = if st.do_tones { st.tones.len() } else { 0 };
         let system = st.do_system && st.system.is_some();
-        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         let from = st.model.map(|m| match m {
             aerophone_core::sysex::Model::Ae20 => "AE-20",
             _ => "AE-30",
         });
         let mut holds = Vec::new();
         if !st.scenes.is_empty() {
-            holds.push(plural(st.scenes.len(), "scene"));
+            holds.push(trn(st.scenes.len(), "{n} scene", "{n} scenes"));
         }
         if !st.tones.is_empty() {
-            holds.push(plural(st.tones.len(), "user tone"));
+            holds.push(trn(st.tones.len(), "{n} user tone", "{n} user tones"));
         }
         if st.system.is_some() {
-            holds.push("System settings".to_string());
+            holds.push(tr("System settings").to_string());
         }
         // In the order they're written.
         let mut label_parts = Vec::new();
         if system {
-            label_parts.push("System".to_string());
+            label_parts.push(tr("System").to_string());
         }
         if tones > 0 {
-            label_parts.push(plural(tones, "Tone"));
+            label_parts.push(trn(tones, "{n} Tone", "{n} Tones"));
         }
         if count > 0 {
-            label_parts.push(plural(count, "Scene"));
+            label_parts.push(trn(count, "{n} Scene", "{n} Scenes"));
         }
-        let label = format!("Restore {}", label_parts.join(" + "));
+        let label = tr!("Restore {what}", what = label_parts.join(" + "));
         let anything = !label_parts.is_empty();
         egui::Modal::new(egui::Id::unique("restore")).show(ctx, |ui| {
             let pal = palette(ui);
             ui.set_width(560.0);
             if st.confirm {
-                ui.label(theme::title("Restore System Settings?", 19.0));
+                ui.label(theme::title(tr("Restore System Settings?"), 19.0));
                 ui.add_space(6.0);
-                ui.label(format!(
-                    "This replaces the {dev}'s System settings (tuning, fingering, controller \
-                     assigns, favorites, MIDI and display settings) with the ones in \"{}\" and \
-                     stores them at once.",
-                    st.file
+                ui.label(tr!(
+                    "This replaces the {dev}'s System settings (tuning, fingering, controller assigns, favorites, MIDI and display settings) with the ones in \"{file}\" and stores them at once.",
+                    dev,
+                    file = st.file
                 ));
                 if let Some(f) = from.filter(|f| *f != dev) {
                     ui.label(
-                        RichText::new(format!(
-                            "The file comes from an {f}: settings for the Thumb Pad and Motion \
-                             controller (AE-30 only) are left as they are."
+                        RichText::new(tr!(
+                            "The file comes from an {f}: settings for the Thumb Pad and Motion controller (AE-30 only) are left as they are.",
+                            f
                         ))
                         .color(pal.amber),
                     );
@@ -2138,19 +2167,19 @@ impl App {
                     if ui.add(theme::primary(ui, &label)).clicked() {
                         go = true;
                     }
-                    if ui.button("Back").clicked() {
+                    if ui.button(tr("Back")).clicked() {
                         st.confirm = false;
                     }
                 });
                 return;
             }
-            ui.label(theme::title("Restore", 19.0));
+            ui.label(theme::title(tr("Restore"), 19.0));
             ui.label(
                 RichText::new(format!(
                     "{} — {}{}",
                     st.file,
                     holds.join(", "),
-                    from.map(|f| format!(" (from an {f})")).unwrap_or_default()
+                    from.map(|f| format!(" ({})", tr!("from an {f}", f))).unwrap_or_default()
                 ))
                 .color(pal.weak),
             );
@@ -2158,7 +2187,7 @@ impl App {
             if !st.scenes.is_empty() {
                 ui.checkbox(
                     &mut st.do_scenes,
-                    RichText::new(format!("User scenes ({})", st.scenes.len())).strong(),
+                    RichText::new(tr!("User scenes ({n})", n = st.scenes.len())).strong(),
                 );
             }
             if st.do_scenes && !st.scenes.is_empty() {
@@ -2167,14 +2196,14 @@ impl App {
                         ui.radio_value(
                             &mut st.original,
                             true,
-                            "Put each scene back in its own slot",
+                            tr("Put each scene back in its own slot"),
                         );
                     }
                     ui.horizontal(|ui| {
                         ui.radio_value(
                             &mut st.original,
                             false,
-                            "Place them one after another from",
+                            tr("Place them one after another from"),
                         );
                         let mut slot = i32::from(st.start) + 1;
                         ui.add_enabled(
@@ -2204,10 +2233,10 @@ impl App {
                     }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui.small_button("Select all").clicked() {
+                        if ui.small_button(tr("Select all")).clicked() {
                             st.selected.iter_mut().for_each(|s| *s = true);
                         }
-                        if ui.small_button("Select none").clicked() {
+                        if ui.small_button(tr("Select none")).clicked() {
                             st.selected.iter_mut().for_each(|s| *s = false);
                         }
                     });
@@ -2239,15 +2268,15 @@ impl App {
                                             );
                                             ui.label(&name);
                                             let note = if empty {
-                                                RichText::new("into an empty slot")
+                                                RichText::new(tr("into an empty slot"))
                                                     .size(11.5)
                                                     .color(pal.weak)
                                             } else if *old == name {
-                                                RichText::new("same name there now")
+                                                RichText::new(tr("same name there now"))
                                                     .size(11.5)
                                                     .color(pal.weak)
                                             } else {
-                                                RichText::new(format!("replaces \"{old}\""))
+                                                RichText::new(tr!("replaces \"{old}\"", old))
                                                     .size(11.5)
                                                     .color(pal.amber)
                                             };
@@ -2266,7 +2295,7 @@ impl App {
             if !st.tones.is_empty() {
                 ui.checkbox(
                     &mut st.do_tones,
-                    RichText::new(format!("User tones ({})", st.tones.len())).strong(),
+                    RichText::new(tr!("User tones ({n})", n = st.tones.len())).strong(),
                 );
                 ui.indent("tones", |ui| {
                     let first: Vec<String> = st
@@ -2279,34 +2308,35 @@ impl App {
                         .collect();
                     let more = if st.tones.len() > 4 { ", …" } else { "" };
                     ui.label(
-                        RichText::new(format!(
-                            "Back to their own slots: {}{more}",
-                            first.join(", ")
+                        RichText::new(tr!(
+                            "Back to their own slots: {list}",
+                            list = format!("{}{more}", first.join(", "))
                         ))
                         .size(12.0)
                         .color(pal.weak),
                     );
                     let note = match tone_overwrites {
-                        Some(0) => RichText::new("No tones with other names are replaced.")
+                        Some(0) => RichText::new(tr("No tones with other names are replaced."))
                             .color(pal.weak),
-                        Some(n) => RichText::new(format!(
-                            "Replaces {} with other names.",
-                            plural(n, "user tone")
+                        Some(n) => RichText::new(trn(
+                            n,
+                            "Replaces {n} user tone with another name.",
+                            "Replaces {n} user tones with other names.",
                         ))
                         .color(pal.amber),
-                        None if names_unknown => RichText::new(
+                        None if names_unknown => RichText::new(tr(
                             "The names of the tones there now can't be read over this connection.",
-                        )
+                        ))
                         .color(pal.weak),
-                        None => RichText::new("Reading the names of the tones there now…")
+                        None => RichText::new(tr("Reading the names of the tones there now…"))
                             .color(pal.weak),
                     };
                     ui.label(note.size(12.0));
                     if ui
-                        .small_button("Export to ZENOLOGY…")
-                        .on_hover_text(
+                        .small_button(tr("Export to ZENOLOGY…"))
+                        .on_hover_text(tr(
                             "Save these tones as a ZENOLOGY tone bank (.bin) instead of restoring them",
-                        )
+                        ))
                         .clicked()
                     {
                         to_zenology = true;
@@ -2317,14 +2347,13 @@ impl App {
             if st.system.is_some() {
                 ui.checkbox(
                     &mut st.do_system,
-                    RichText::new("System settings").strong(),
+                    RichText::new(tr("System settings")).strong(),
                 );
                 ui.indent("system", |ui| {
                     ui.label(
-                        RichText::new(
-                            "Global settings: tuning, fingering, controller assigns, favorites, \
-                             MIDI, display. Asks again before writing.",
-                        )
+                        RichText::new(tr(
+                            "Global settings: tuning, fingering, controller assigns, favorites, MIDI, display. Asks again before writing.",
+                        ))
                         .size(12.0)
                         .color(if st.do_system { pal.amber } else { pal.weak }),
                     );
@@ -2333,37 +2362,41 @@ impl App {
             }
             if overflow {
                 ui.label(
-                    RichText::new("Some scenes don't fit before U12-50 and will be skipped.")
+                    RichText::new(tr("Some scenes don't fit before U12-50 and will be skipped."))
                         .color(pal.amber),
                 );
             }
             let mut what = Vec::new();
             if system {
-                what.push("System settings".to_string());
+                what.push(tr("System settings").to_string());
             }
             if tones > 0 {
-                what.push(plural(tones, "user tone"));
+                what.push(trn(tones, "{n} user tone", "{n} user tones"));
             }
             if count > 0 {
-                let mut s = plural(count, "scene");
+                let mut s = trn(count, "{n} scene", "{n} scenes");
                 if overwrites > 0 {
-                    s += &format!(" (replacing {overwrites} named)");
+                    s += &format!(" ({})", tr!("replacing {overwrites} named", overwrites));
                 }
                 what.push(s);
             }
             if anything {
-                let mut warn = format!(
-                    "This writes {} to the {dev}, in that order, and reads each back to check it.",
-                    what.join(", ")
+                let mut warn = tr!(
+                    "This writes {what} to the {dev}, in that order, and reads each back to check it.",
+                    what = what.join(", "),
+                    dev
                 );
                 if tones > 0 {
-                    warn += " Tones go through Part 1; its tone and unsaved edits are put back afterwards.";
+                    warn += " ";
+                    warn += tr("Tones go through Part 1; its tone and unsaved edits are put back afterwards.");
                 }
                 if count > 0 {
-                    warn += " The current scene's unsaved edits are lost.";
+                    warn += " ";
+                    warn += tr("The current scene's unsaved edits are lost.");
                 }
                 let secs = count * 3 + tones * 2 + usize::from(system) * 5;
-                warn += &format!(" About {}.", duration_words(secs));
+                warn += " ";
+                warn += &tr!("About {time}.", time = duration_words(secs));
                 ui.label(RichText::new(warn).size(12.0).color(
                     if overwrites > 0 || tone_overwrites.unwrap_or(0) > 0 || system {
                         pal.amber
@@ -2374,7 +2407,7 @@ impl App {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let text = if anything { label.as_str() } else { "Restore" };
+                let text = if anything { label.as_str() } else { tr("Restore") };
                 if ui.add_enabled(anything, theme::primary(ui, text)).clicked() {
                     if system {
                         st.confirm = true;
@@ -2382,7 +2415,7 @@ impl App {
                         go = true;
                     }
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     close = true;
                 }
             });
@@ -2426,42 +2459,41 @@ impl App {
         egui::Modal::new(egui::Id::unique("backup")).show(ctx, |ui| {
             let pal = palette(ui);
             ui.set_width(460.0);
-            ui.label(theme::title("Back Up", 19.0));
+            ui.label(theme::title(tr("Back Up"), 19.0));
             ui.label(
-                RichText::new(format!(
-                    "Everything chosen goes into one .syx file. The {dev} sends stored scenes \
-                     and tones slowly; you can keep playing with the editor while it runs."
+                RichText::new(tr!(
+                    "Everything chosen goes into one .syx file. The {dev} sends stored scenes and tones slowly; you can keep playing with the editor while it runs.",
+                    dev
                 ))
                 .size(12.0)
                 .color(pal.weak),
             );
             ui.add_space(8.0);
-            ui.checkbox(&mut v.backup_scenes, RichText::new("User scenes").strong());
+            ui.checkbox(&mut v.backup_scenes, RichText::new(tr("User scenes")).strong());
             ui.indent("scenes", |ui| {
                 ui.add_enabled_ui(v.backup_scenes, |ui| {
                     ui.radio_value(
                         &mut v.backup_all_scenes,
                         false,
-                        format!("My scenes: {} named (skips INIT SCENE)", named.len()),
+                        tr!("My scenes: {n} named (skips INIT SCENE)", n = named.len()),
                     );
-                    ui.radio_value(&mut v.backup_all_scenes, true, "All 600 scenes");
+                    ui.radio_value(&mut v.backup_all_scenes, true, tr("All 600 scenes"));
                 });
             });
             ui.add_space(4.0);
             let tones_text = match tone_count {
-                None => "User tones (reading their names…)".to_string(),
+                None => tr("User tones (reading their names…)").to_string(),
                 Some(n) if unknown => {
-                    format!("User tones: all {n} slots (names can't be read over this connection)")
+                    tr!("User tones: all {n} slots (names can't be read over this connection)", n)
                 }
-                Some(n) => format!("User tones: {n} named (skips INIT TONE)"),
+                Some(n) => tr!("User tones: {n} named (skips INIT TONE)", n),
             };
             ui.checkbox(&mut v.backup_tones, RichText::new(tones_text).strong());
             ui.indent("tones", |ui| {
                 ui.label(
-                    RichText::new(
-                        "Read one at a time through Part 1; its tone and unsaved edits are put \
-                         back afterwards.",
-                    )
+                    RichText::new(tr(
+                        "Read one at a time through Part 1; its tone and unsaved edits are put back afterwards.",
+                    ))
                     .size(12.0)
                     .color(pal.weak),
                 );
@@ -2469,7 +2501,7 @@ impl App {
             ui.add_space(4.0);
             ui.checkbox(
                 &mut v.backup_system,
-                RichText::new("System settings").strong(),
+                RichText::new(tr("System settings")).strong(),
             );
             ui.add_space(8.0);
             let scenes = match (v.backup_scenes, v.backup_all_scenes) {
@@ -2488,7 +2520,7 @@ impl App {
             let nothing = scenes == 0 && !v.backup_tones && !v.backup_system;
             if !nothing {
                 ui.label(
-                    RichText::new(format!("About {}.", duration_words(secs.ceil() as usize)))
+                    RichText::new(tr!("About {time}.", time = duration_words(secs.ceil() as usize)))
                         .size(12.0)
                         .color(pal.weak),
                 );
@@ -2496,12 +2528,12 @@ impl App {
             }
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(!nothing, theme::primary(ui, "Back Up…"))
+                    .add_enabled(!nothing, theme::primary(ui, tr("Back Up…")))
                     .clicked()
                 {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     close = true;
                 }
             });
@@ -2579,26 +2611,27 @@ impl App {
         egui::Modal::new(egui::Id::unique("zenology")).show(ctx, |ui| {
             let pal = palette(ui);
             ui.set_width(460.0_f32.min(fit.width() - 40.0));
-            ui.label(theme::title("Export Tones to ZENOLOGY", 19.0));
+            ui.label(theme::title(tr("Export Tones to ZENOLOGY"), 19.0));
             ui.label(
-                RichText::new(format!(
-                    "Writes user tones into a ZENOLOGY tone bank (.bin, up to {MAX} tones per \
-                     file) for ZENOLOGY to import. What the {dev} has no settings for gets \
-                     ZENOLOGY's defaults, as do Velocity Control, PMT Level Curve and \
-                     Portamento Curve Type."
+                RichText::new(tr!(
+                    "Writes user tones into a ZENOLOGY tone bank (.bin, up to {max} tones per file) for ZENOLOGY to import. What the {dev} has no settings for gets ZENOLOGY's defaults, as do Velocity Control, PMT Level Curve and Portamento Curve Type.",
+                    max = MAX,
+                    dev
                 ))
                 .size(12.0)
                 .color(pal.weak),
             );
             ui.add_space(6.0);
             let source = match &st.file {
-                Some((name, tones)) => format!(
-                    "From the backup \"{name}\" ({} user tones); the {dev} isn't needed.",
-                    tones.len()
+                Some((name, tones)) => tr!(
+                    "From the backup \"{name}\" ({n} user tones); the {dev} isn't needed.",
+                    name,
+                    n = tones.len(),
+                    dev
                 ),
-                None => format!(
-                    "Read from the {dev} one at a time through Part 1; its tone and unsaved \
-                     edits are put back afterwards."
+                None => tr!(
+                    "Read from the {dev} one at a time through Part 1; its tone and unsaved edits are put back afterwards.",
+                    dev
                 ),
             };
             ui.label(RichText::new(source).size(12.0));
@@ -2606,17 +2639,17 @@ impl App {
             let Some(av) = &available else {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Reading the user tone names…");
+                    ui.label(tr("Reading the user tone names…"));
                 });
                 ui.add_space(8.0);
-                close = ui.button("Cancel").clicked();
+                close = ui.button(tr("Cancel")).clicked();
                 return;
             };
             ui.horizontal(|ui| {
-                ui.label("User tones");
+                ui.label(tr("User tones"));
                 let (mut a, mut b) = (i32::from(from) + 1, i32::from(to) + 1);
                 ui.add(egui::DragValue::new(&mut a).range(1..=512));
-                ui.label("to");
+                ui.label(tr("to"));
                 ui.add(egui::DragValue::new(&mut b).range(1..=512));
                 if a > b {
                     if a != i32::from(from) + 1 {
@@ -2626,40 +2659,40 @@ impl App {
                     }
                 }
                 st.range = Some(((a - 1) as u16, (b - 1) as u16));
-                if ui.small_button("All").clicked() {
+                if ui.small_button(tr("All")).clicked() {
                     st.range = Some((0, 511));
                 }
             });
             let unknown = st.file.is_none() && self.ed.tone_names_unknown;
             let what = if unknown {
-                format!(
-                    "{} user tones (names can't be read over this connection)",
-                    chosen.len()
+                tr!(
+                    "{n} user tones (names can't be read over this connection)",
+                    n = chosen.len()
                 )
             } else if st.file.is_some() {
-                format!("{} of the backup's tones in this range", chosen.len())
+                tr!("{n} of the backup's tones in this range", n = chosen.len())
             } else {
-                format!(
-                    "{} named tones in this range (skips INIT TONE)",
-                    chosen.len()
+                tr!(
+                    "{n} named tones in this range (skips INIT TONE)",
+                    n = chosen.len()
                 )
             };
             ui.label(RichText::new(what).size(12.0).color(pal.weak));
             if chosen.len() > MAX {
                 let last = chosen[MAX - 1].0;
                 ui.label(
-                    RichText::new(format!(
-                        "Only the first {MAX} fit in one file (through user tone {}). Export the \
-                         rest into a second file, starting at {}.",
-                        last + 1,
-                        last + 2
+                    RichText::new(tr!(
+                        "Only the first {max} fit in one file (through user tone {last}). Export the rest into a second file, starting at {next}.",
+                        max = MAX,
+                        last = last + 1,
+                        next = last + 2
                     ))
                     .size(12.0)
                     .color(pal.amber),
                 );
             }
             if av.is_empty() {
-                ui.label(RichText::new("There are no named user tones.").color(pal.amber));
+                ui.label(RichText::new(tr("There are no named user tones.")).color(pal.amber));
             }
             ui.add_space(4.0);
             egui::ScrollArea::vertical()
@@ -2674,7 +2707,7 @@ impl App {
                                     .monospace()
                                     .color(pal.weak),
                             );
-                            ui.label(RichText::new(format!("User {:03}", n + 1)).color(pal.accent));
+                            ui.label(RichText::new(tr!("User {n}", n = format!("{:03}", n + 1))).color(pal.accent));
                             ui.label(name);
                         });
                     }
@@ -2682,9 +2715,9 @@ impl App {
             ui.add_space(6.0);
             if st.file.is_none() && fits > 0 {
                 ui.label(
-                    RichText::new(format!(
-                        "About {}.",
-                        duration_words((fits as f32 * per_tone).ceil() as usize)
+                    RichText::new(tr!(
+                        "About {time}.",
+                        time = duration_words((fits as f32 * per_tone).ceil() as usize)
                     ))
                     .size(12.0)
                     .color(pal.weak),
@@ -2692,8 +2725,9 @@ impl App {
             }
             if busy {
                 ui.label(
-                    RichText::new(format!(
-                        "Wait for the {dev} to be connected and any backup or restore to finish."
+                    RichText::new(tr!(
+                        "Wait for the {dev} to be connected and any backup or restore to finish.",
+                        dev
                     ))
                     .size(12.0)
                     .color(pal.amber),
@@ -2701,14 +2735,14 @@ impl App {
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let label = format!("Export {fits} Tone{}…", if fits == 1 { "" } else { "s" });
+                let label = trn(fits, "Export {n} Tone…", "Export {n} Tones…");
                 if ui
                     .add_enabled(fits > 0 && !busy, theme::primary(ui, &label))
                     .clicked()
                 {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     close = true;
                 }
             });
@@ -2767,14 +2801,15 @@ impl App {
         let mut p = self.prefs.clone();
         let (mut open, mut done, mut reset) = (true, false, false);
         let title = if cfg!(target_os = "macos") {
-            "Settings"
+            tr("Settings")
         } else {
-            "Preferences"
+            tr("Preferences")
         };
         // Fit small screens (a phone is narrower and, in landscape, lower than
         // the window): keep it on screen and scroll what's left.
         let fit = ctx.content_rect() - egui::Margin::same(8);
         egui::Window::new(title)
+            .id(egui::Id::unique("preferences"))
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(fit.center())
             .constrain_to(fit)
@@ -2790,26 +2825,47 @@ impl App {
                 .max_height(fit.height() - 90.0)
                 .min_scrolled_height((fit.height() - 90.0).min(560.0))
                 .show(ui, |ui| {
-                ui.label(theme::title("Appearance", 16.0));
+                ui.label(theme::title(tr("Appearance"), 16.0));
                 ui.add_space(4.0);
                 egui::Grid::new("prefs_look")
                     .num_columns(2)
                     .spacing([18.0, 12.0])
                     .show(ui, |ui| {
-                        ui.label("Theme");
+                        ui.label(tr("Language"));
+                        let shown = |l: Option<Lang>| match l {
+                            None => tr!("System ({lang})", lang = crate::i18n::system().name()),
+                            Some(l) => l.name().to_string(),
+                        };
+                        egui::ComboBox::from_id_salt("prefs_language")
+                            .selected_text(shown(p.lang))
+                            .show_ui(ui, |ui| {
+                                let choices = std::iter::once(None).chain(
+                                    Lang::ALL
+                                        .into_iter()
+                                        // Japanese only with a font for it.
+                                        .filter(|&l| l != Lang::Ja || theme::cjk_font().is_some())
+                                        .map(Some),
+                                );
+                                for l in choices {
+                                    ui.selectable_value(&mut p.lang, l, shown(l));
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label(tr("Theme"));
                         ui.horizontal_wrapped(|ui| {
                             for (t, label) in ThemeChoice::ALL {
-                                ui.selectable_value(&mut p.theme, t, label);
+                                ui.selectable_value(&mut p.theme, t, tr(label));
                             }
                         });
                         ui.end_row();
 
-                        let name = ui.label("Accent colour").id;
+                        let name = ui.label(tr("Accent colour")).id;
                         ui.horizontal_wrapped(|ui| {
                             let dark = ui.visuals().dark_mode;
-                            let default = ("Teal (default)", theme::default_accent(dark), None);
+                            let default = (tr("Teal (default)"), theme::default_accent(dark), None);
                             let choices = std::iter::once(default)
-                                .chain(theme::ACCENTS.iter().map(|&(n, c)| (n, c, Some(c))));
+                                .chain(theme::ACCENTS.iter().map(|&(n, c)| (tr(n), c, Some(c))));
                             for (label, colour, value) in choices {
                                 if accent_swatch(ui, label, colour, p.look.accent == value) {
                                     p.look.accent = value;
@@ -2819,26 +2875,26 @@ impl App {
                             let mut rgb = [current.r(), current.g(), current.b()];
                             let r = egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
                                 .labelled_by(name)
-                                .on_hover_text("Any colour");
+                                .on_hover_text(tr("Any colour"));
                             if r.changed() {
                                 p.look.accent = Some(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
                             }
                         });
                         ui.end_row();
 
-                        let name = ui.label("Corners").id;
+                        let name = ui.label(tr("Corners")).id;
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Square").weak());
+                            ui.label(RichText::new(tr("Square")).weak());
                             ui.add(
                                 egui::Slider::new(&mut p.look.corners, 0..=theme::MAX_CORNERS)
                                     .show_value(false),
                             )
                             .labelled_by(name);
-                            ui.label(RichText::new("Round").weak());
+                            ui.label(RichText::new(tr("Round")).weak());
                         });
                         ui.end_row();
 
-                        ui.label("Interface size");
+                        ui.label(tr("Interface size"));
                         ui.horizontal_wrapped(|ui| {
                             let mut pct = (p.look.scale * 100.0).round() as u32;
                             for n in theme::SCALES {
@@ -2848,40 +2904,40 @@ impl App {
                         });
                         ui.end_row();
 
-                        ui.label("Sliders");
-                        ui.checkbox(&mut p.look.slider_fill, "Fill the track up to the handle");
+                        ui.label(tr("Sliders"));
+                        ui.checkbox(&mut p.look.slider_fill, tr("Fill the track up to the handle"));
                         ui.end_row();
                     });
 
                 ui.add_space(12.0);
-                ui.label(theme::title("Editing", 16.0));
+                ui.label(theme::title(tr("Editing"), 16.0));
                 ui.add_space(4.0);
                 egui::Grid::new("prefs_edit")
                     .num_columns(2)
                     .spacing([18.0, 12.0])
                     .show(ui, |ui| {
-                        ui.label("Knob speed");
+                        ui.label(tr("Knob speed"));
                         ui.horizontal_wrapped(|ui| {
                             for (k, label) in prefs::KnobSpeed::ALL {
-                                ui.selectable_value(&mut p.knob_speed, k, label);
+                                ui.selectable_value(&mut p.knob_speed, k, tr(label));
                             }
                         })
                         .response
-                        .on_hover_text("How far to drag a knob for its whole range. Hold Shift while dragging for fine steps.");
+                        .on_hover_text(tr("How far to drag a knob for its whole range. Hold Shift while dragging for fine steps."));
                         ui.end_row();
 
-                        ui.label("Scene list");
-                        ui.checkbox(&mut p.hide_empty, "Hide empty slots (INIT SCENE)");
+                        ui.label(tr("Scene list"));
+                        ui.checkbox(&mut p.hide_empty, tr("Hide empty slots (INIT SCENE)"));
                         ui.end_row();
 
-                        ui.label("Setlist size");
+                        ui.label(tr("Setlist size"));
                         ui.horizontal_wrapped(|ui| {
                             for (s, label) in prefs::SetlistSize::ALL {
-                                ui.selectable_value(&mut p.setlist_size, s, label);
+                                ui.selectable_value(&mut p.setlist_size, s, tr(label));
                             }
                         })
                         .response
-                        .on_hover_text("How big the setlist entries are, to read them from a distance on stage.");
+                        .on_hover_text(tr("How big the setlist entries are, to read them from a distance on stage."));
                         ui.end_row();
                     });
 
@@ -2895,9 +2951,9 @@ impl App {
 
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    reset = ui.button("Reset to Defaults").clicked();
+                    reset = ui.button(tr("Reset to Defaults")).clicked();
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        done = ui.add(theme::primary(ui, "Done")).clicked();
+                        done = ui.add(theme::primary(ui, tr("Done"))).clicked();
                     });
                 });
               });
@@ -2912,6 +2968,9 @@ impl App {
             }
             if p.theme != self.prefs.theme {
                 p.theme.apply(ctx);
+            }
+            if p.lang != self.prefs.lang {
+                apply_language(p.lang);
             }
             self.prefs = p;
             self.apply_knob_speed();
@@ -2947,28 +3006,26 @@ impl App {
                 }
                 ui.label(theme::title(APP_NAME, 20.0));
                 ui.label(
-                    RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(pal.weak),
+                    RichText::new(tr!("Version {v}", v = env!("CARGO_PKG_VERSION"))).color(pal.weak),
                 );
                 ui.add_space(8.0);
-                ui.label("A scene and tone editor for the Roland Aerophone Pro AE-30 and Aerophone AE-20.");
+                ui.label(tr("A scene and tone editor for the Roland Aerophone Pro AE-30 and Aerophone AE-20."));
                 ui.label(RichText::new("Copyright © 2027 Eric Dannewitz").color(pal.weak));
                 ui.add_space(10.0);
                 ui.hyperlink_to(
-                    "☕ Support this project: buy me a coffee",
+                    format!("☕ {}", tr("Support this project: buy me a coffee")),
                     "https://buymeacoffee.com/ericdannewitz",
                 );
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new(
-                        "Parameter data from the aerophoneCompanion project (MIT), built from \
-                         Roland's published MIDI Implementation and Parameter Guide. \
-                         Inter font, SIL Open Font License. Not affiliated with Roland.",
-                    )
+                    RichText::new(tr(
+                        "Parameter data from the aerophoneCompanion project (MIT), built from Roland's published MIDI Implementation and Parameter Guide. Inter font, SIL Open Font License. Not affiliated with Roland.",
+                    ))
                     .size(12.0)
                     .color(pal.weak),
                 );
                 ui.add_space(10.0);
-                if ui.add(theme::primary(ui, "OK")).clicked() {
+                if ui.add(theme::primary(ui, tr("OK"))).clicked() {
                     close = true;
                 }
             });
@@ -3000,29 +3057,33 @@ impl App {
                 let target = &ed.user_names[usize::from(st.slot)];
                 if !(target.is_empty() || target == "INIT SCENE") {
                     ui.label(
-                        RichText::new(format!(
-                            "This replaces \"{target}\" on the {}.",
-                            ed.device_name()
+                        RichText::new(tr!(
+                            "This replaces \"{target}\" on the {dev}.",
+                            target,
+                            dev = ed.device_name()
                         ))
                         .color(pal.amber),
                     );
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let label = format!("Save to U{:02}-{:02}", st.slot / 50 + 1, st.slot % 50 + 1);
+                    let label = tr!(
+                        "Save to {slot}",
+                        slot = format!("U{:02}-{:02}", st.slot / 50 + 1, st.slot % 50 + 1)
+                    );
                     if ui.add(theme::primary(ui, &label)).clicked() {
                         save = Some((st.slot, st.name.clone()));
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         close = true;
                     }
                 });
             };
             ui.set_width(width);
-            ui.label(theme::title("Save Scene", 19.0));
+            ui.label(theme::title(tr("Save Scene"), 19.0));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label("Name");
+                ui.label(tr("Name"));
                 ui.add(
                     egui::TextEdit::singleline(&mut st.name)
                         .char_limit(16)
@@ -3033,7 +3094,7 @@ impl App {
                 actions(ui, st);
             }
             ui.add_space(6.0);
-            ui.label(theme::section(ui, "User slot"));
+            ui.label(theme::section(ui, tr("User slot")));
             egui::ScrollArea::vertical()
                 .max_height(list_height)
                 .auto_shrink([false, false])
@@ -3043,7 +3104,7 @@ impl App {
                         let name = &ed.user_names[usize::from(n)];
                         let empty = name.is_empty() || name == "INIT SCENE";
                         let label = format!("U{:02}-{:02}", n / 50 + 1, n % 50 + 1);
-                        let shown = if empty { "(empty)" } else { name.as_str() };
+                        let shown = if empty { tr("(empty)") } else { name.as_str() };
                         if lib_row(ui, &label, shown, st.slot == n, empty).clicked() {
                             st.slot = n;
                         }
@@ -3080,25 +3141,25 @@ impl App {
             let ready = self.ed.user_tones.is_some();
             let mut buttons = |ui: &mut Ui, st: &SaveTone| {
                 ui.horizontal(|ui| {
-                    let label = format!("Save to User Tone {}", st.slot + 1);
+                    let label = tr!("Save to User Tone {n}", n = st.slot + 1);
                     if ui.add_enabled(ready, theme::primary(ui, &label)).clicked() {
                         save = Some((st.part, st.slot, st.name.clone()));
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         close = true;
                     }
                 });
             };
             ui.set_width(width);
-            ui.label(theme::title(format!("Save Part {}'s Tone", st.part), 19.0));
+            ui.label(theme::title(tr!("Save Part {part}'s Tone", part = st.part), 19.0));
             ui.label(
-                RichText::new("The tone goes into a User Tone slot and the part is pointed at it. Save the scene too, to keep that link.")
+                RichText::new(tr("The tone goes into a User Tone slot and the part is pointed at it. Save the scene too, to keep that link."))
                     .size(12.0)
                     .color(pal.weak),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label("Name");
+                ui.label(tr("Name"));
                 ui.add(egui::TextEdit::singleline(&mut st.name).char_limit(16).desired_width(f32::INFINITY));
             });
             if buttons_on_top {
@@ -3110,7 +3171,7 @@ impl App {
                 None => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Reading the user tone list…");
+                        ui.label(tr("Reading the user tone list…"));
                     });
                 }
                 Some(names) => {
@@ -3124,9 +3185,9 @@ impl App {
                                 let empty = !unknown && (n.is_empty() || n == "INIT TONE");
                                 let label = format!("{:03}", i + 1);
                                 let shown = if unknown {
-                                    "(name unknown)"
+                                    tr("(name unknown)")
                                 } else if empty {
-                                    "(empty)"
+                                    tr("(empty)")
                                 } else {
                                     n
                                 };
@@ -3138,14 +3199,13 @@ impl App {
                     let n = &names[usize::from(st.slot)];
                     if unknown {
                         ui.label(
-                            RichText::new(
-                                "Tone names can't be read over this Bluetooth connection, so this can't tell \
-                                 whether the slot is in use. Check it on the instrument, or connect by USB.",
-                            )
+                            RichText::new(tr(
+                                "Tone names can't be read over this Bluetooth connection, so this can't tell whether the slot is in use. Check it on the instrument, or connect by USB.",
+                            ))
                             .color(pal.amber),
                         );
                     } else if !(n.is_empty() || n == "INIT TONE") {
-                        ui.label(RichText::new(format!("This replaces \"{n}\".")).color(pal.amber));
+                        ui.label(RichText::new(tr!("This replaces \"{name}\".", name = n)).color(pal.amber));
                     }
                 }
             }
@@ -3284,9 +3344,9 @@ impl App {
 /// "40 seconds", "about 3 minutes" style durations for the dialogs.
 fn duration_words(secs: usize) -> String {
     match secs {
-        0..=59 => format!("{} seconds", secs.max(5).div_ceil(5) * 5),
-        60..=119 => "a minute or two".into(),
-        _ => format!("{} minutes", secs.div_ceil(60)),
+        0..=59 => tr!("{n} seconds", n = secs.max(5).div_ceil(5) * 5),
+        60..=119 => tr("a minute or two").into(),
+        _ => tr!("{n} minutes", n = secs.div_ceil(60)),
     }
 }
 
@@ -3378,14 +3438,15 @@ fn lib_row_m(
     r
 }
 
-/// Tone picker banks: (label, tone list key, MSB, LSB of the first 128).
+/// Tone picker banks: (label, shown with `tr`; tone list key, MSB, LSB of
+/// the first 128).
 const TONE_BANKS: [(&str, &str, u8, u8); 6] = [
-    ("Preset A", "A", 71, 72),
-    ("Preset B", "B", 71, 73),
-    ("Preset C", "C", 71, 74),
+    (mark("Preset A"), "A", 71, 72),
+    (mark("Preset B"), "B", 71, 73),
+    (mark("Preset C"), "C", 71, 74),
     ("SuperNATURAL", "SN", 89, 66),
-    ("Drum Kits", "DK", 70, 66),
-    ("User", "U", 71, 8),
+    (mark("Drum Kits"), "DK", 70, 66),
+    (mark("User"), "U", 71, 8),
 ];
 
 /// A tone picker row.
@@ -3403,13 +3464,13 @@ struct PickerTone {
 /// The "★" filter chip: only favorites.
 fn fav_chip(ui: &mut Ui, on: &mut bool) {
     let text = if ui.available_width() > 150.0 {
-        "★ Favorites"
+        format!("★ {}", tr("Favorites"))
     } else {
-        "★"
+        "★".to_string()
     };
     if ui
         .add(egui::Button::new(text).selected(*on))
-        .on_hover_text("Show only favorites")
+        .on_hover_text(tr("Show only favorites"))
         .clicked()
     {
         *on = !*on;
@@ -3444,10 +3505,10 @@ fn search_row(
         }
         egui::ComboBox::from_id_salt(id)
             .width(combo_w - 12.0)
-            .selected_text(tag.clone().unwrap_or_else(|| "All tags".into()))
+            .selected_text(tag.clone().unwrap_or_else(|| tr("All tags").into()))
             .truncate()
             .show_ui(ui, |ui| {
-                ui.selectable_value(tag, None, "All tags");
+                ui.selectable_value(tag, None, tr("All tags"));
                 for t in tags {
                     ui.selectable_value(tag, Some(t.clone()), t.as_str());
                 }
@@ -3455,17 +3516,10 @@ fn search_row(
     });
 }
 
-/// What an empty filtered list says.
-fn no_marks(ui: &mut Ui, what: &str) {
+/// What an empty filtered list says (`text`, translated).
+fn no_marks(ui: &mut Ui, text: &str) {
     let pal = palette(ui);
-    ui.label(
-        RichText::new(format!(
-            "Nothing here yet. Right-click (or long-press) a {what} to add it to \
-             your favorites or give it tags."
-        ))
-        .size(12.0)
-        .color(pal.weak),
-    );
+    ui.label(RichText::new(text).size(12.0).color(pal.weak));
 }
 
 fn lib_row_w(
@@ -3631,6 +3685,29 @@ fn safe_file_name(s: &str) -> String {
     }
 }
 
+/// The tabs with their labels in the current language.
+fn tab_labels() -> Vec<(Tab, &'static str)> {
+    commands::TABS
+        .iter()
+        .map(|&(t, label, _)| (t, tr(label)))
+        .collect()
+}
+
+/// Show the interface in `AE30_LANG`'s language, else the chosen one, else
+/// the system's. Japanese needs a system font with its glyphs (otherwise
+/// it would be boxes): without one, English.
+fn apply_language(choice: Option<Lang>) {
+    let want = crate::i18n::env_override()
+        .or(choice)
+        .unwrap_or_else(crate::i18n::system);
+    let lang = if want == Lang::Ja && theme::cjk_font().is_none() {
+        Lang::En
+    } else {
+        want
+    };
+    crate::i18n::set(lang);
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -3772,7 +3849,14 @@ impl eframe::App for App {
             };
         if self.ed.is_online() && !compact {
             if live && !self.prefs.live_library {
-                if strip(ui, "library_strip", true, "»", "Show the scene list", 0.0) {
+                if strip(
+                    ui,
+                    "library_strip",
+                    true,
+                    "»",
+                    tr("Show the scene list"),
+                    0.0,
+                ) {
                     self.set_live_panels(true, self.prefs.live_setlist);
                 }
             } else {
@@ -3788,7 +3872,14 @@ impl eframe::App for App {
             self.pedal_keys(&ctx);
             if !self.prefs.live_setlist {
                 let flash = self.flash(Action::is_setlist);
-                if strip(ui, "playlist_strip", false, "«", "Show the setlist", flash) {
+                if strip(
+                    ui,
+                    "playlist_strip",
+                    false,
+                    "«",
+                    tr("Show the setlist"),
+                    flash,
+                ) {
                     self.set_live_panels(self.prefs.live_library, true);
                 }
             } else {
@@ -3842,6 +3933,14 @@ impl eframe::App for App {
         #[cfg(target_os = "macos")]
         {
             let state = self.menu_state();
+            // The menu bar is built in one language: rebuild it after a switch.
+            if self
+                .native_menu
+                .as_ref()
+                .is_some_and(|m| m.lang != crate::i18n::current())
+            {
+                self.native_menu = Some(native_menu::NativeMenu::install(&ctx));
+            }
             if let Some(menu) = &mut self.native_menu {
                 menu.sync(&state);
             }

@@ -9,6 +9,7 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 use super::prefs::{self, Prefs};
 use super::{palette, theme, App};
 use crate::control::{Action, Source};
+use crate::i18n::tr;
 
 /// How long a pedal press lights up the setlist.
 const FLASH: Duration = Duration::from_millis(700);
@@ -245,35 +246,33 @@ impl App {
             }
         }
 
-        let r = ui.label(theme::title("Pedals & Page Turners", 16.0));
+        let r = ui.label(theme::title(tr("Pedals & Page Turners"), 16.0));
         if std::mem::take(&mut self.view.prefs_to_pedals) {
             r.scroll_to_me(Some(Align::TOP));
         }
         ui.add_space(4.0);
         ui.checkbox(
             &mut p.pedals,
-            "Step through the setlist with pedals, page turners and MIDI",
+            tr("Step through the setlist with pedals, page turners and MIDI"),
         );
         ui.label(
-            RichText::new(
-                "Keys work on the Live tab while no text field is active. MIDI works on \
-                 every tab, from the Aerophone itself (S1/S2 set to send a CC, for instance) \
-                 or from the control input.",
-            )
+            RichText::new(tr(
+                "Keys work on the Live tab while no text field is active. MIDI works on every tab, from the Aerophone itself (S1/S2 set to send a CC, for instance) or from the control input.",
+            ))
             .size(11.5)
             .color(pal.weak),
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label("Control input");
-            let shown = p.control_port.clone().unwrap_or_else(|| "None".into());
+            ui.label(tr("Control input"));
+            let shown = p.control_port.clone().unwrap_or_else(|| tr("None").into());
             let busy = self.ed.port_name().map(str::to_string);
             egui::ComboBox::from_id_salt("control_port")
                 .selected_text(&shown)
                 .truncate()
                 .width(200.0_f32.min(ui.available_width() - 8.0))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut p.control_port, None, "None");
+                    ui.selectable_value(&mut p.control_port, None, tr("None"));
                     let ins = crate::midi::list_ports()
                         .map(|(ins, _)| ins)
                         .unwrap_or_default();
@@ -284,34 +283,33 @@ impl App {
                 });
             if p.control_port.is_some() && p.control_port == self.prefs.control_port {
                 let (text, colour) = match (&self.control_port.port, &self.control_port.error) {
-                    (Some(_), _) => ("Listening".to_string(), pal.good),
+                    (Some(_), _) => (tr("Listening").to_string(), pal.good),
                     (None, Some(e)) => (e.clone(), pal.amber),
-                    (None, None) => ("Opening…".to_string(), pal.weak),
+                    (None, None) => (tr("Opening…").to_string(), pal.weak),
                 };
                 ui.label(RichText::new(text).size(11.5).color(colour));
             }
         });
         ui.add_space(6.0);
         for a in Action::ALL {
-            ui.label(RichText::new(a.label()).family(theme::semibold()));
+            ui.label(RichText::new(tr(a.label())).family(theme::semibold()));
             egui::Grid::new(("pedal_binds", a.index()))
                 .num_columns(3)
                 .spacing([10.0, 4.0])
                 .show(ui, |ui| {
                     for midi in [false, true] {
-                        ui.label(RichText::new(if midi { "MIDI" } else { "Keys" }).color(pal.weak));
+                        ui.label(RichText::new(if midi { "MIDI" } else { tr("Keys") }).color(pal.weak));
                         ui.horizontal(|ui| {
                             let learning = self.view.learn == Some((a, midi));
                             let text = match (learning, midi) {
-                                (true, false) => "Press a key…",
-                                (true, true) => "Send MIDI…",
-                                (false, _) => "Learn",
+                                (true, false) => tr("Press a key…"),
+                                (true, true) => tr("Send MIDI…"),
+                                (false, _) => tr("Learn"),
                             };
                             let tip = if midi {
-                                "Binds the next Note On, controller or Program Change \
-                                 from the Aerophone or the control input"
+                                tr("Binds the next Note On, controller or Program Change from the Aerophone or the control input")
                             } else {
-                                "Binds the next key pressed (Escape cancels)"
+                                tr("Binds the next key pressed (Escape cancels)")
                             };
                             if ui
                                 .add(egui::Button::new(text).selected(learning))
@@ -325,7 +323,7 @@ impl App {
                             } else {
                                 !p.keys[a.index()].is_empty()
                             };
-                            if ui.add_enabled(has, egui::Button::new("Clear")).clicked() {
+                            if ui.add_enabled(has, egui::Button::new(tr("Clear"))).clicked() {
                                 if midi {
                                     p.midi[a.index()].clear();
                                 } else {
@@ -353,8 +351,10 @@ impl App {
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             if ui
-                .button("Default Keys")
-                .on_hover_text("Page Down, → or Space: next entry. Page Up or ←: previous entry.")
+                .button(tr("Default Keys"))
+                .on_hover_text(tr(
+                    "Page Down, → or Space: next entry. Page Up or ←: previous entry.",
+                ))
                 .clicked()
             {
                 p.keys = prefs::default_keys();

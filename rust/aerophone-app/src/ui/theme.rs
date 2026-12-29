@@ -1,12 +1,15 @@
 //! The editor's look: a calm charcoal (or paper) background, cards, and a
 //! "breath" teal accent; amber marks unsaved changes.
 
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
     RichText, Shadow, Stroke, TextStyle, Theme, Ui, Visuals,
 };
+
+use crate::i18n::mark;
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -91,15 +94,15 @@ pub const DEFAULT_CORNERS: u8 = 7;
 pub const MAX_CORNERS: u8 = 14;
 pub const SCALES: [u32; 5] = [90, 100, 110, 125, 140];
 
-/// Accent colour choices besides the default teal.
+/// Accent colour choices besides the default teal (names: show with `tr`).
 pub const ACCENTS: [(&str, Color32); 7] = [
-    ("Blue", Color32::from_rgb(0x0A, 0x84, 0xFF)),
-    ("Purple", Color32::from_rgb(0x8E, 0x5C, 0xF5)),
-    ("Pink", Color32::from_rgb(0xE0, 0x4B, 0x8B)),
-    ("Red", Color32::from_rgb(0xE5, 0x48, 0x4D)),
-    ("Orange", Color32::from_rgb(0xF0, 0x8A, 0x24)),
-    ("Green", Color32::from_rgb(0x2F, 0xB3, 0x4F)),
-    ("Graphite", Color32::from_rgb(0x7D, 0x85, 0x91)),
+    (mark("Blue"), Color32::from_rgb(0x0A, 0x84, 0xFF)),
+    (mark("Purple"), Color32::from_rgb(0x8E, 0x5C, 0xF5)),
+    (mark("Pink"), Color32::from_rgb(0xE0, 0x4B, 0x8B)),
+    (mark("Red"), Color32::from_rgb(0xE5, 0x48, 0x4D)),
+    (mark("Orange"), Color32::from_rgb(0xF0, 0x8A, 0x24)),
+    (mark("Green"), Color32::from_rgb(0x2F, 0xB3, 0x4F)),
+    (mark("Graphite"), Color32::from_rgb(0x7D, 0x85, 0x91)),
 ];
 
 pub fn default_accent(dark: bool) -> Color32 {
@@ -187,8 +190,110 @@ pub fn install(ctx: &egui::Context, look: Look) {
             }
         }
     }
+    // Japanese: egui's fonts have no CJK glyphs. A system font goes last
+    // in every family (Inter still draws Latin text).
+    if let Some(cjk) = cjk_font() {
+        // No bold face: the regular one for semibold too.
+        let bold = cjk.bold.as_ref().unwrap_or(&cjk.regular);
+        for (name, face, semi) in [("CJK", &cjk.regular, false), ("CJK-Bold", bold, true)] {
+            let Some(data) = face.data() else {
+                continue;
+            };
+            fonts.font_data.insert(name.into(), Arc::new(data));
+            for (family, list) in fonts.families.iter_mut() {
+                if semi == (*family == semibold()) {
+                    list.push(name.into());
+                }
+            }
+        }
+    }
     ctx.set_fonts(fonts);
     apply(ctx, look);
+}
+
+/// A face in a system font file (`index` within a .ttc collection).
+#[derive(Debug)]
+pub struct Face {
+    path: PathBuf,
+    index: u32,
+}
+
+impl Face {
+    /// The font, memory-mapped (CJK fonts are 8-40 MB; only the glyphs
+    /// drawn are read).
+    fn data(&self) -> Option<FontData> {
+        let file = std::fs::File::open(&self.path).ok()?;
+        // SAFETY: a system font file, which nothing changes while we run.
+        let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+        let mut data = FontData::from_blob(Arc::new(map), self.index);
+        // CJK fonts sit higher than Inter on the same line: move them down
+        // to share its baseline.
+        data.tweak.y_offset_factor = CJK_Y_OFFSET;
+        Some(data)
+    }
+}
+
+/// How far CJK glyphs are moved down, in font sizes (Hiragino, Noto CJK).
+const CJK_Y_OFFSET: f32 = 0.22;
+
+#[derive(Debug)]
+pub struct CjkFont {
+    regular: Face,
+    bold: Option<Face>,
+}
+
+/// Japanese font files per OS (regular, bold). The first whose regular
+/// file exists is used.
+fn cjk_candidates() -> Vec<(Face, Option<Face>)> {
+    let face = |path: PathBuf, index: u32| Face { path, index };
+    let p = PathBuf::from;
+    let mut list = Vec::new();
+    // macOS: Hiragino Sans (index 0 in each weight's file).
+    list.push((
+        face(p("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"), 0),
+        Some(face(
+            p("/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc"),
+            0,
+        )),
+    ));
+    // iOS: all Hiragino Sans weights in one file (W3 = 4, W6 = 15).
+    let ios = p("/System/Library/Fonts/Core/HiraginoKakuGothic.ttc");
+    list.push((face(ios.clone(), 4), Some(face(ios, 15))));
+    // Windows: Yu Gothic, Meiryo, MS Gothic.
+    if let Some(dir) = std::env::var_os("WINDIR") {
+        let f = |n: &str| Path::new(&dir).join("Fonts").join(n);
+        list.push((face(f("YuGothM.ttc"), 0), Some(face(f("YuGothB.ttc"), 0))));
+        list.push((face(f("meiryo.ttc"), 0), Some(face(f("meiryob.ttc"), 0))));
+        list.push((face(f("msgothic.ttc"), 0), None));
+    }
+    // Android, and Linux distributions' Noto Sans CJK (index 0 = JP).
+    for dir in [
+        "/system/fonts",
+        "/usr/share/fonts/opentype/noto",
+        "/usr/share/fonts/noto-cjk",
+        "/usr/share/fonts/google-noto-cjk",
+        "/usr/share/fonts/truetype/noto",
+    ] {
+        let d = Path::new(dir);
+        list.push((
+            face(d.join("NotoSansCJK-Regular.ttc"), 0),
+            Some(face(d.join("NotoSansCJK-Bold.ttc"), 0)),
+        ));
+    }
+    list
+}
+
+/// The system's Japanese font, if there is one (looked up once).
+pub fn cjk_font() -> Option<&'static CjkFont> {
+    static FONT: OnceLock<Option<CjkFont>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let (regular, bold) = cjk_candidates()
+            .into_iter()
+            .find(|(regular, _)| regular.path.is_file())?;
+        let bold = bold.filter(|b| b.path.is_file());
+        Some(CjkFont { regular, bold })
+    })
+    .as_ref()
 }
 
 /// Restyle both themes for `look` (cheap; call whenever it changes).

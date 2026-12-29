@@ -10,6 +10,8 @@ use super::theme::{self, palette};
 use super::widgets::{self, Env};
 use super::{FxSel, Tab, View};
 use crate::editor::{Editor, Target};
+use crate::i18n::{mark, tr};
+use crate::tr;
 
 const CARD_W: f32 = 370.0;
 
@@ -93,9 +95,9 @@ fn not_loaded(ui: &mut Ui, ed: &Editor) {
     ui.vertical_centered(|ui| {
         if ed.is_online() {
             ui.spinner();
-            ui.label(format!("Reading from the {}…", ed.device_name()));
+            ui.label(tr!("Reading from the {device}…", device = ed.device_name()));
         } else {
-            ui.label(RichText::new("Not connected").weak());
+            ui.label(RichText::new(tr("Not connected")).weak());
         }
     });
 }
@@ -108,7 +110,7 @@ pub fn scene(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
     }
     let t = Target::Scene;
     let common = data().table("Perf_common");
-    ui.label(theme::section(ui, "Parts"));
+    ui.label(theme::section(ui, tr("Parts")));
     ui.add_space(2.0);
     egui::ScrollArea::horizontal()
         .id_salt("mixer")
@@ -128,7 +130,7 @@ pub fn scene(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ed,
             t,
             "Perf_common",
-            "Scene",
+            tr("Scene"),
             &[24, 16, 20, 21, 25],
             &mut used,
         );
@@ -139,7 +141,15 @@ pub fn scene(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             })
             .map(|p| p.off)
             .collect();
-        group(ui, ed, t, "Perf_common", "Bend & Bite", &pitch, &mut used);
+        group(
+            ui,
+            ed,
+            t,
+            "Perf_common",
+            tr("Bend & Bite"),
+            &pitch,
+            &mut used,
+        );
         let ctrl: Vec<u32> = common
             .fixed()
             .filter(|p| {
@@ -148,7 +158,7 @@ pub fn scene(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             })
             .map(|p| p.off)
             .collect();
-        group(ui, ed, t, "Perf_common", "Control", &ctrl, &mut used);
+        group(ui, ed, t, "Perf_common", tr("Control"), &ctrl, &mut used);
         let harm: Vec<u32> = common
             .fixed()
             .filter(|p| {
@@ -157,8 +167,8 @@ pub fn scene(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             })
             .map(|p| p.off)
             .collect();
-        group(ui, ed, t, "Perf_common", "Harmony", &harm, &mut used);
-        leftovers(ui, ed, t, "Perf_common", "More", &used);
+        group(ui, ed, t, "Perf_common", tr("Harmony"), &harm, &mut used);
+        leftovers(ui, ed, t, "Perf_common", tr("More"), &used);
     });
 }
 
@@ -175,7 +185,7 @@ fn strip(ui: &mut Ui, view: &mut View, ed: &mut Editor, part: u8) {
             ui.set_width(170.0);
             ui.spacing_mut().combo_width = 170.0;
             ui.horizontal(|ui| {
-                ui.label(theme::title(format!("Part {part}"), 14.0).color(if on {
+                ui.label(theme::title(tr!("Part {n}", n = part), 14.0).color(if on {
                     pal.text
                 } else {
                     pal.weak
@@ -197,7 +207,7 @@ fn strip(ui: &mut Ui, view: &mut View, ed: &mut Editor, part: u8) {
                 }))
                 .min_size(vec2(170.0, 28.0))
                 .truncate();
-            if ui.add(b).on_hover_text("Choose a tone").clicked() {
+            if ui.add(b).on_hover_text(tr("Choose a tone")).clicked() {
                 view.tone_picker = Some(part);
             }
             ui.label(RichText::new(cat).size(10.5).color(pal.weak));
@@ -214,21 +224,21 @@ fn strip(ui: &mut Ui, view: &mut View, ed: &mut Editor, part: u8) {
                     egui::Grid::new(("knobs", part))
                         .spacing(vec2(2.0, 4.0))
                         .show(ui, |ui| {
-                            widgets::knob(ui, ed, t, &block, table.at(6).unwrap(), "Pan");
-                            widgets::knob(ui, ed, t, &block, table.at(24).unwrap(), "Octave");
+                            widgets::knob(ui, ed, t, &block, table.at(6).unwrap(), tr("Pan"));
+                            widgets::knob(ui, ed, t, &block, table.at(24).unwrap(), tr("Octave"));
                             ui.end_row();
-                            widgets::knob(ui, ed, t, &block, table.at(7).unwrap(), "Reverb");
-                            widgets::knob(ui, ed, t, &block, table.at(8).unwrap(), "Chorus");
+                            widgets::knob(ui, ed, t, &block, table.at(7).unwrap(), tr("Reverb"));
+                            widgets::knob(ui, ed, t, &block, table.at(8).unwrap(), tr("Chorus"));
                             ui.end_row();
-                            widgets::knob(ui, ed, t, &block, table.at(9).unwrap(), "Delay");
+                            widgets::knob(ui, ed, t, &block, table.at(9).unwrap(), tr("Delay"));
                             ui.end_row();
                         });
                 });
             });
             ui.horizontal(|ui| {
                 if ui
-                    .small_button("Part ›")
-                    .on_hover_text("All part settings")
+                    .small_button(tr("Part ›"))
+                    .on_hover_text(tr("All part settings"))
                     .clicked()
                 {
                     view.part = part;
@@ -236,12 +246,12 @@ fn strip(ui: &mut Ui, view: &mut View, ed: &mut Editor, part: u8) {
                 }
                 let editable = ed.tone_editable(part);
                 if ui
-                    .add_enabled(editable, egui::Button::new("Tone ›").small())
-                    .on_hover_text("Edit this tone's oscillators, filter, envelopes")
+                    .add_enabled(editable, egui::Button::new(tr("Tone ›")).small())
+                    .on_hover_text(tr("Edit this tone's oscillators, filter, envelopes"))
                     .on_disabled_hover_text(if part == 5 {
-                        "Part 5's tone can't be edited here"
+                        tr("Part 5's tone can't be edited here")
                     } else {
-                        "Only ZEN-Core tones can be edited (not SuperNATURAL or drum kits)"
+                        tr("Only ZEN-Core tones can be edited (not SuperNATURAL or drum kits)")
                     })
                     .clicked()
                 {
@@ -263,17 +273,13 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         widgets::segmented(
             ui,
             &mut view.part,
-            &[
-                (1, "Part 1"),
-                (2, "Part 2"),
-                (3, "Part 3"),
-                (4, "Part 4"),
-                (5, "Part 5"),
-            ],
+            &(1..=5u8)
+                .map(|n| (n, tr!("Part {n}", n)))
+                .collect::<Vec<_>>(),
         );
         ui.add_space(8.0);
         let tone = ed.tone_label(view.part);
-        if ui.button(format!("Tone: {tone}")).clicked() {
+        if ui.button(tr!("Tone: {tone}", tone)).clicked() {
             view.tone_picker = Some(view.part);
         }
     });
@@ -282,15 +288,23 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
     let block = format!("Perf_part_{}", view.part);
     let mut used: HashSet<u32> = [2, 3, 4].into();
     flow(ui, |ui| {
-        group(ui, ed, t, &block, "Part", &[1, 0, 5, 6, 10, 11], &mut used);
-        group(ui, ed, t, &block, "Effect Sends", &[7, 8, 9], &mut used);
-        group(ui, ed, t, &block, "Tuning", &[22, 23, 24], &mut used);
         group(
             ui,
             ed,
             t,
             &block,
-            "Sound (offsets to the tone)",
+            tr("Part"),
+            &[1, 0, 5, 6, 10, 11],
+            &mut used,
+        );
+        group(ui, ed, t, &block, tr("Effect Sends"), &[7, 8, 9], &mut used);
+        group(ui, ed, t, &block, tr("Tuning"), &[22, 23, 24], &mut used);
+        group(
+            ui,
+            ed,
+            t,
+            &block,
+            tr("Sound (offsets to the tone)"),
             &[27, 28, 29, 30, 31, 32, 33, 34],
             &mut used,
         );
@@ -299,7 +313,7 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ed,
             t,
             &block,
-            "Playing",
+            tr("Playing"),
             &[36, 37, 38, 40, 42, 58, 59],
             &mut used,
         );
@@ -308,7 +322,7 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ed,
             t,
             &block,
-            "Key & Velocity Ranges",
+            tr("Key & Velocity Ranges"),
             &(14..=21).collect::<Vec<_>>(),
             &mut used,
         );
@@ -317,7 +331,7 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ed,
             t,
             &block,
-            "X-Fade",
+            tr("X-Fade"),
             &(89..=93).collect::<Vec<_>>(),
             &mut used,
         );
@@ -328,7 +342,7 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ed,
             t,
             &eq,
-            "Part EQ",
+            tr("Part EQ"),
             &(0..=8).collect::<Vec<_>>(),
             &mut eq_used,
         );
@@ -337,7 +351,7 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ed,
             t,
             &block,
-            "Scale Tune",
+            tr("Scale Tune"),
             &(44..=57).collect::<Vec<_>>(),
             &mut used,
         );
@@ -346,11 +360,11 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ed,
             t,
             &block,
-            "Receive",
+            tr("Receive"),
             &(72..=88).collect::<Vec<_>>(),
             &mut used,
         );
-        leftovers(ui, ed, t, &block, "More", &used);
+        leftovers(ui, ed, t, &block, tr("More"), &used);
     });
 }
 
@@ -381,7 +395,7 @@ fn fx_name(kind: &str, id: i32) -> String {
     fx_types(kind)
         .iter()
         .find(|f| i32::from(f.id) == id)
-        .map_or_else(|| format!("Type {id}"), |f| f.name.clone())
+        .map_or_else(|| tr!("Type {id}", id), |f| f.name.clone())
 }
 
 pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
@@ -397,14 +411,20 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         .id_salt("routing_scroll")
         .show(ui, |ui| {
             theme::card(ui).show(ui, |ui| {
-                ui.label(theme::section(ui, "Signal flow"));
+                ui.label(theme::section(ui, tr("Signal flow")));
                 egui::Grid::new("routing")
                     .spacing(vec2(18.0, 6.0))
                     .show(ui, |ui| {
                         for h in [
-                            "Part", "Tone", "Part MFX", "Then", "Reverb", "Chorus", "Delay",
+                            mark("Part"),
+                            mark("Tone"),
+                            mark("Part MFX"),
+                            mark("Then"),
+                            mark("Reverb"),
+                            mark("Chorus"),
+                            mark("Delay"),
                         ] {
-                            ui.label(RichText::new(h).size(11.0).color(pal.weak));
+                            ui.label(RichText::new(tr(h)).size(11.0).color(pal.weak));
                         }
                         ui.end_row();
                         for n in 1..=5u8 {
@@ -425,11 +445,11 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                             let sw = ed.value(t, &mfx, mtab.at(1).unwrap()) == Some(1);
                             let follow = ed.value(t, &block, part_t.at(10).unwrap()) == Some(1);
                             let label = if follow {
-                                "Tone's own".to_string()
+                                tr("Tone's own").to_string()
                             } else if sw {
                                 fx_name("mfx", ty)
                             } else {
-                                "Off".into()
+                                tr("Off").into()
                             };
                             if ui.link(txt(label)).clicked() {
                                 view.fx = FxSel::Mfx(n);
@@ -439,7 +459,7 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                                 .link(txt(if out {
                                     "→ IFX".into()
                                 } else {
-                                    "→ Dry".into()
+                                    tr("→ Dry").into()
                                 }))
                                 .clicked()
                                 && out
@@ -465,21 +485,21 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         // Effect list (a menu in narrow windows).
         let list = |ui: &mut Ui, fx: &mut FxSel| {
             for n in 1..=5u8 {
-                ui.selectable_value(fx, FxSel::Mfx(n), format!("Part {n} MFX"));
+                ui.selectable_value(fx, FxSel::Mfx(n), tr!("Part {n} MFX", n));
             }
             ui.separator();
-            ui.selectable_value(fx, FxSel::Ifx, "Insert (IFX)");
-            ui.selectable_value(fx, FxSel::Chorus, "Chorus");
-            ui.selectable_value(fx, FxSel::Delay, "Delay");
-            ui.selectable_value(fx, FxSel::Reverb, "Reverb");
+            ui.selectable_value(fx, FxSel::Ifx, tr("Insert (IFX)"));
+            ui.selectable_value(fx, FxSel::Chorus, tr("Chorus"));
+            ui.selectable_value(fx, FxSel::Delay, tr("Delay"));
+            ui.selectable_value(fx, FxSel::Reverb, tr("Reverb"));
         };
         if narrow {
             let current = match view.fx {
-                FxSel::Mfx(n) => format!("Part {n} MFX"),
-                FxSel::Ifx => "Insert (IFX)".into(),
-                FxSel::Chorus => "Chorus".into(),
-                FxSel::Delay => "Delay".into(),
-                FxSel::Reverb => "Reverb".into(),
+                FxSel::Mfx(n) => tr!("Part {n} MFX", n),
+                FxSel::Ifx => tr("Insert (IFX)").into(),
+                FxSel::Chorus => tr("Chorus").into(),
+                FxSel::Delay => tr("Delay").into(),
+                FxSel::Reverb => tr("Reverb").into(),
             };
             egui::ComboBox::from_id_salt("fx_pick")
                 .selected_text(current)
@@ -489,7 +509,7 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         } else {
             theme::card(ui).show(ui, |ui| ui.vertical(|ui| {
                 ui.set_width(150.0);
-                ui.label(theme::section(ui, "Effects"));
+                ui.label(theme::section(ui, tr("Effects")));
                 list(ui, &mut view.fx);
             }));
         }
@@ -507,7 +527,7 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                 ui.add_space(10.0);
                 let mut sel = ty;
                 egui::ComboBox::from_id_salt(("fxtype", &block))
-                    .selected_text("Change type")
+                    .selected_text(tr("Change type"))
                     .height(400.0)
                     .show_ui(ui, |ui| {
                         for f in fx_types(kind) {
@@ -522,7 +542,7 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                 let follow = ed.value(t, &format!("Perf_part_{n}"), part_t.at(10).unwrap()) == Some(1);
                 if follow {
                     ui.label(
-                        RichText::new("This part uses its tone's own effect (Follow Tone MFX is on), so these settings don't apply.")
+                        RichText::new(tr("This part uses its tone's own effect (Follow Tone MFX is on), so these settings don't apply."))
                             .color(pal.amber),
                     );
                 }
@@ -534,14 +554,14 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                 .collect();
             widgets::grid(ui, ed, t, &block, fixed);
             ui.add_space(8.0);
-            ui.label(theme::section(ui, "Parameters"));
+            ui.label(theme::section(ui, tr("Parameters")));
             let typed: Vec<&'static Param> = table.for_fx(ty as u16);
             widgets::grid(ui, ed, t, &block, typed);
             let ctrl: Vec<&'static Param> =
                 table.fixed().filter(|p| p.label().contains("Ctrl")).collect();
             if !ctrl.is_empty() {
                 ui.add_space(6.0);
-                egui::CollapsingHeader::new("Control sources")
+                egui::CollapsingHeader::new(tr("Control sources"))
                     .id_salt(("fxctrl", &block))
                     .show(ui, |ui| widgets::grid(ui, ed, t, &block, ctrl));
             }
@@ -552,12 +572,12 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
 // ---- Live --------------------------------------------------------------------
 
 /// The Live screen's effect knobs: (title, block, type list, type offset,
-/// switch offset, what parts send to it at).
+/// switch offset, what parts send to it at). Titles: show with `tr`.
 const LIVE_FX: [(&str, &str, &str, u32, u32); 4] = [
-    ("Reverb", "Perf_rev", "rev", 1, 0),
-    ("Chorus", "Perf_cho", "cho", 1, 0),
-    ("Delay", "Perf_dly", "dly", 1, 0),
-    ("Color", "Perf_ifx", "mfx", 0, 1),
+    (mark("Reverb"), "Perf_rev", "rev", 1, 0),
+    (mark("Chorus"), "Perf_cho", "cho", 1, 0),
+    (mark("Delay"), "Perf_dly", "dly", 1, 0),
+    (mark("Color"), "Perf_ifx", "mfx", 0, 1),
 ];
 /// Scene Part: switch, reverb/chorus/delay sends, output assign, cutoff.
 const PART_SWITCH: u32 = 0x01;
@@ -630,9 +650,9 @@ fn live_hint(ed: &Editor, block: &str) -> Option<&'static str> {
         _ => to_ifx,
     };
     (!heard).then_some(if block == "Perf_ifx" {
-        "No part goes through it"
+        tr("No part goes through it")
     } else {
-        "No part sends to it (Parts page)"
+        tr("No part sends to it (Parts page)")
     })
 }
 
@@ -670,7 +690,7 @@ fn live_fx(ui: &mut Ui, ed: &mut Editor, fx: (&str, &str, &str, u32, u32), card_
     };
     let label = match amount {
         Some(p) if block == "Perf_ifx" => p.label().to_string(),
-        _ => "Level".into(),
+        _ => tr("Level").into(),
     };
     ui.add_space(4.0);
     match amount {
@@ -794,8 +814,13 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
         .unwrap_or_default();
     let n = ed.playlist.entries().len();
     let list = match ed.playlist.active {
-        Some(i) => format!("{}: {} of {n}", ed.playlist.list_name(), i + 1),
-        None => format!("Not in {}", ed.playlist.list_name()),
+        Some(i) => tr!(
+            "{setlist}: {pos} of {n}",
+            setlist = ed.playlist.list_name(),
+            pos = i + 1,
+            n
+        ),
+        None => tr!("Not in {setlist}", setlist = ed.playlist.list_name()),
     };
     // Low windows: just the name.
     let short = ui.clip_rect().height() < 420.0;
@@ -817,9 +842,9 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
                 34.0,
             ));
             if ed.comparing() {
-                ui.label(RichText::new("original (B)").color(pal.amber));
+                ui.label(RichText::new(tr("original (B)")).color(pal.amber));
             } else if ed.dirty {
-                ui.label(RichText::new("edited").color(pal.amber));
+                ui.label(RichText::new(tr("edited")).color(pal.amber));
             }
         });
         if song.is_some() {
@@ -841,7 +866,7 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &fx in row {
-                card(ui, fx.0, card_w, |ui| {
+                card(ui, tr(fx.0), card_w, |ui| {
                     ui.vertical_centered(|ui| live_fx(ui, ed, fx, card_w, dial));
                 });
             }
@@ -849,12 +874,12 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
         ui.add_space(gap);
     }
     let w = (card_w * cols as f32 + (cols - 1) as f32 * gap).min(ui.available_width());
-    card(ui, "Output", w, |ui| {
+    card(ui, tr("Output"), w, |ui| {
         ui.spacing_mut().item_spacing.y = 10.0;
         // Level: the scene's volume.
         let vol = data().table("Perf_common").at(24).unwrap();
         if let Some(v) = ed.value(t, "Perf_common", vol) {
-            if let Some(x) = live_slider(ui, "Level", ("", ""), v, (vol.min, vol.max), |x| {
+            if let Some(x) = live_slider(ui, tr("Level"), ("", ""), v, (vol.min, vol.max), |x| {
                 x.to_string()
             }) {
                 ed.set(t, "Perf_common", vol, x);
@@ -872,9 +897,14 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
                     x.to_string()
                 }
             };
-            if let Some(x) =
-                live_slider(ui, "Tone", ("Dark", "Bright"), v, (cut.min, cut.max), show)
-            {
+            if let Some(x) = live_slider(
+                ui,
+                tr("Tone"),
+                (tr("Dark"), tr("Bright")),
+                v,
+                (cut.min, cut.max),
+                show,
+            ) {
                 let delta = x - v;
                 for p in parts {
                     let nv = cut.clamp(part_value(ed, p, PART_CUTOFF) + delta);
@@ -887,25 +917,26 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
 
 // ---- Controllers ---------------------------------------------------------------
 
+/// (key, name); show names with `tr`.
 pub const CONTROLLERS: [(&str, &str); 18] = [
-    ("breath_1", "Breath"),
-    ("bite_1", "Bite Down"),
-    ("bite_2", "Bite Up"),
-    ("sw_1", "S1 Button"),
-    ("sw_2", "S2 Button"),
-    ("key_1", "Side Key X"),
-    ("key_2", "Side Key C1"),
-    ("key_3", "Side Key C2"),
-    ("key_4", "Side Key C3"),
-    ("key_5", "Side Key C4"),
-    ("key_6", "Side Key C5"),
-    ("key_7", "Side Key Tc"),
-    ("key_8", "Side Key Ta"),
-    ("wheel_1", "Wheel Down"),
-    ("wheel_2", "Wheel Up"),
-    ("pad_1", "Thumb Pad"),
-    ("motion_1", "Motion"),
-    ("ctrl", "MIDI Control Mode"),
+    ("breath_1", mark("Breath")),
+    ("bite_1", mark("Bite Down")),
+    ("bite_2", mark("Bite Up")),
+    ("sw_1", mark("S1 Button")),
+    ("sw_2", mark("S2 Button")),
+    ("key_1", mark("Side Key X")),
+    ("key_2", mark("Side Key C1")),
+    ("key_3", mark("Side Key C2")),
+    ("key_4", mark("Side Key C3")),
+    ("key_5", mark("Side Key C4")),
+    ("key_6", mark("Side Key C5")),
+    ("key_7", mark("Side Key Tc")),
+    ("key_8", mark("Side Key Ta")),
+    ("wheel_1", mark("Wheel Down")),
+    ("wheel_2", mark("Wheel Up")),
+    ("pad_1", mark("Thumb Pad")),
+    ("motion_1", mark("Motion")),
+    ("ctrl", mark("MIDI Control Mode")),
 ];
 
 pub fn controllers(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
@@ -918,15 +949,16 @@ pub fn controllers(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         widgets::segmented(
             ui,
             &mut view.ctl_midi,
-            &[(false, "Sound (internal)"), (true, "MIDI Out")],
+            &[(false, tr("Sound (internal)")), (true, tr("MIDI Out"))],
         );
         ui.label(
             RichText::new(if view.ctl_midi {
-                "What each controller sends to external MIDI gear (MIDI Control mode).".to_string()
+                tr("What each controller sends to external MIDI gear (MIDI Control mode).")
+                    .to_string()
             } else {
-                format!(
-                    "What each controller does to the {}'s own sound.",
-                    ed.device_name()
+                tr!(
+                    "What each controller does to the {device}'s own sound.",
+                    device = ed.device_name()
                 )
             })
             .color(pal.weak),
@@ -949,9 +981,9 @@ pub fn controllers(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                 let used = slots_in_use(ed, &assign_block(key, view.ctl_midi));
                 // Grey when unused, but never on the selection highlight.
                 let text = if used > 0 || view.ctl == i {
-                    RichText::new(*name)
+                    RichText::new(tr(name))
                 } else {
-                    RichText::new(*name).color(pal.weak)
+                    RichText::new(tr(name)).color(pal.weak)
                 };
                 ui.selectable_value(&mut view.ctl, i, text);
             }
@@ -959,7 +991,7 @@ pub fn controllers(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         if narrow {
             let current = CONTROLLERS[view.ctl.min(CONTROLLERS.len() - 1)].1;
             egui::ComboBox::from_id_salt("ctl_pick")
-                .selected_text(current)
+                .selected_text(tr(current))
                 .width(200.0)
                 .height(500.0)
                 .show_ui(ui, |ui| list(ui, view));
@@ -977,14 +1009,14 @@ pub fn controllers(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         }
         let (key, name) = CONTROLLERS[view.ctl.min(CONTROLLERS.len() - 1)];
         ui.vertical(|ui| {
-            ui.label(theme::title(name, 17.0));
+            ui.label(theme::title(tr(name), 17.0));
             ui.add_space(4.0);
             if key == "ctrl" {
                 flow(ui, |ui| {
                     for n in 1..=2 {
                         let block = format!("Perf_midi_ctrl_{n}");
                         let used = HashSet::new();
-                        leftovers(ui, ed, t, &block, &format!("MIDI Control {n}"), &used);
+                        leftovers(ui, ed, t, &block, &tr!("MIDI Control {n}", n), &used);
                     }
                 });
                 return;
@@ -1008,9 +1040,9 @@ pub fn controllers(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                         .map(|p| ed.value(t, &block, p).unwrap_or(0))
                         .collect();
                     let off = vals[0] == 0;
-                    card(ui, &format!("Assign {}", k + 1), CARD_W, |ui| {
+                    card(ui, &tr!("Assign {n}", n = k + 1), CARD_W, |ui| {
                         if off {
-                            ui.label(RichText::new("Not assigned").color(pal.weak));
+                            ui.label(RichText::new(tr("Not assigned")).color(pal.weak));
                         } else {
                             widgets::curve_graph(
                                 ui, vals[1], vals[2], vals[3], vals[4], vals[6], live,
@@ -1045,8 +1077,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         return not_loaded(ui, ed);
     }
     ui.horizontal(|ui| {
-        let opts: Vec<(u8, String)> = (1..=4).map(|p| (p, format!("Part {p}"))).collect();
-        let opts: Vec<(u8, &str)> = opts.iter().map(|(p, s)| (*p, s.as_str())).collect();
+        let opts: Vec<(u8, String)> = (1..=4).map(|n| (n, tr!("Part {n}", n))).collect();
         widgets::segmented(ui, &mut view.tone_part, &opts);
     });
     let part = view.tone_part;
@@ -1055,10 +1086,9 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         theme::card(ui).show(ui, |ui| {
             ui.label(theme::title(ed.tone_label(part), 17.0));
             ui.label(
-                "This part plays a SuperNATURAL Acoustic tone or a drum kit. Roland doesn't publish \
-                 their insides, so only ZEN-Core tones (Preset A–C and User tones) can be edited.",
+                tr("This part plays a SuperNATURAL Acoustic tone or a drum kit. Roland doesn't publish their insides, so only ZEN-Core tones (Preset A–C and User tones) can be edited."),
             );
-            if ui.button("Choose a ZEN-Core tone…").clicked() {
+            if ui.button(tr("Choose a ZEN-Core tone…")).clicked() {
                 view.tone_picker = Some(part);
             }
         });
@@ -1094,8 +1124,10 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             }
             ui.with_layout(layout, |ui| {
                 if ui
-                    .add(theme::primary(ui, "Save Tone…"))
-                    .on_hover_text("Store this tone in a User Tone slot so scenes can use it")
+                    .add(theme::primary(ui, tr("Save Tone…")))
+                    .on_hover_text(tr(
+                        "Store this tone in a User Tone slot so scenes can use it",
+                    ))
                     .clicked()
                 {
                     if ed.user_tones.is_none() {
@@ -1107,12 +1139,14 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                         name: ed.image(t).scene_name().unwrap_or_default(),
                     });
                 }
-                if ui.button("Change tone…").clicked() {
+                if ui.button(tr("Change tone…")).clicked() {
                     view.tone_picker = Some(part);
                 }
                 if ui
-                    .button("Export…")
-                    .on_hover_text("Save this tone as a ZEN-Core .svz file, to edit in ZENOLOGY")
+                    .button(tr("Export…"))
+                    .on_hover_text(tr(
+                        "Save this tone as a ZEN-Core .svz file, to edit in ZENOLOGY",
+                    ))
                     .clicked()
                 {
                     let name = ed.image(t).scene_name().unwrap_or_default();
@@ -1122,8 +1156,10 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                     }
                 }
                 if ui
-                    .button("Import…")
-                    .on_hover_text("Load a ZEN-Core .svz tone (e.g. from ZENOLOGY) onto this part")
+                    .button(tr("Import…"))
+                    .on_hover_text(tr(
+                        "Load a ZEN-Core .svz tone (e.g. from ZENOLOGY) onto this part",
+                    ))
                     .clicked()
                 {
                     super::files::open(super::files::Open::Tone(part));
@@ -1146,7 +1182,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
     // Partial selector with on/off.
     let pmt = data().table("PCMEX_pmt");
     ui.horizontal(|ui| {
-        ui.label(theme::section(ui, "Partials"));
+        ui.label(theme::section(ui, tr("Partials")));
         for k in 1..=4u8 {
             let sw = pmt
                 .params
@@ -1156,7 +1192,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ui.vertical(|ui| {
                 let selected = view.partial == k;
                 if ui
-                    .selectable_label(selected, format!("Partial {k}"))
+                    .selectable_label(selected, tr!("Partial {k}", k))
                     .clicked()
                 {
                     view.partial = k;
@@ -1178,13 +1214,13 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             .block(&format!("PCMEX_synPtl_{k}"))
             .and_then(|b| b.get(0))
             .unwrap_or(0);
-        card(ui, "Oscillator", CARD_W, |ui| {
+        card(ui, tr("Oscillator"), CARD_W, |ui| {
             let syn = format!("PCMEX_synPtl_{k}");
             let st = data().table("PCMEX_synPtl");
             widgets::grid(ui, ed, t, &syn, params_at(st, &[0, 1, 6, 7, 8, 9, 17, 22]));
             if osc_type == 0 || osc_type == 2 {
                 if let Some(w) = wave_name(ed, t, &ptl) {
-                    ui.label(RichText::new(format!("Wave: {w}")).color(pal.accent));
+                    ui.label(RichText::new(tr!("Wave: {w}", w)).color(pal.accent));
                 }
                 let pt = data().table("PCMEX_ptl");
                 widgets::grid(
@@ -1198,13 +1234,13 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         });
         used.extend([27, 28, 32, 36, 40, 41, 42, 43, 127]);
         // Pitch.
-        card(ui, "Pitch", CARD_W, |ui| {
+        card(ui, tr("Pitch"), CARD_W, |ui| {
             let pt = data().table("PCMEX_ptl");
             widgets::grid(ui, ed, t, &ptl, params_at(pt, &[1, 2, 3, 44]));
             ui.add_space(4.0);
             let pe = format!("PCMEX_ptlPenv_{k}");
             widgets::envelope(ui, ed, t, &pe, Env::Pitch);
-            egui::CollapsingHeader::new("Pitch envelope")
+            egui::CollapsingHeader::new(tr("Pitch envelope"))
                 .id_salt(("penv", k))
                 .show(ui, |ui| {
                     let tb = data().table("PCMEX_ptlPenv");
@@ -1213,7 +1249,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         });
         used.extend([1, 2, 3, 44]);
         // Filter.
-        card(ui, "Filter", CARD_W, |ui| {
+        card(ui, tr("Filter"), CARD_W, |ui| {
             let pt = data().table("PCMEX_ptl");
             let offs: Vec<u32> = (49..=70).collect();
             widgets::grid(ui, ed, t, &ptl, params_at(pt, &offs));
@@ -1223,7 +1259,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ui.add_space(4.0);
             let fe = format!("PCMEX_ptlFenv_{k}");
             widgets::envelope(ui, ed, t, &fe, Env::Filter);
-            egui::CollapsingHeader::new("Filter envelope")
+            egui::CollapsingHeader::new(tr("Filter envelope"))
                 .id_salt(("fenv", k))
                 .show(ui, |ui| {
                     let tb = data().table("PCMEX_ptlFenv");
@@ -1232,7 +1268,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         });
         used.extend(49..=70);
         // Amp.
-        card(ui, "Amp", CARD_W, |ui| {
+        card(ui, tr("Amp"), CARD_W, |ui| {
             let pt = data().table("PCMEX_ptl");
             widgets::grid(
                 ui,
@@ -1244,7 +1280,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ui.add_space(4.0);
             let ae = format!("PCMEX_ptlAenv_{k}");
             widgets::envelope(ui, ed, t, &ae, Env::Amp);
-            egui::CollapsingHeader::new("Amp envelope")
+            egui::CollapsingHeader::new(tr("Amp envelope"))
                 .id_salt(("aenv", k))
                 .show(ui, |ui| {
                     let tb = data().table("PCMEX_ptlAenv");
@@ -1262,7 +1298,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                     .map(|o| o + base)
                     .collect();
                 widgets::grid(ui, ed, t, &lfo, params_at(lt, &offs));
-                egui::CollapsingHeader::new("Step sequence")
+                egui::CollapsingHeader::new(tr("Step sequence"))
                     .id_salt(("steps", k, n))
                     .show(ui, |ui| {
                         let steps: Vec<u32> = (0..16).map(|i| base + 31 + 2 * i).collect();
@@ -1271,11 +1307,11 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             });
         }
         // Matrix control.
-        card(ui, "Matrix Control", CARD_W, |ui| {
+        card(ui, tr("Matrix Control"), CARD_W, |ui| {
             let pt = data().table("PCMEX_ptl");
             for m in 0..4u32 {
                 let b = 86 + 9 * m;
-                egui::CollapsingHeader::new(format!("Matrix {}", m + 1))
+                egui::CollapsingHeader::new(tr!("Matrix {n}", n = m + 1))
                     .id_salt(("mtx", k, m))
                     .default_open(m == 0)
                     .show(ui, |ui| {
@@ -1293,9 +1329,9 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         // Partial EQ and ranges.
         let eq = format!("PCMEX_ptlEq_{k}");
         let eq_used = HashSet::new();
-        leftovers(ui, ed, t, &eq, "Partial EQ", &eq_used);
+        leftovers(ui, ed, t, &eq, tr("Partial EQ"), &eq_used);
         let base = 2 + 9 * u32::from(k - 1);
-        card(ui, "Key & Velocity Range", CARD_W, |ui| {
+        card(ui, tr("Key & Velocity Range"), CARD_W, |ui| {
             widgets::grid(
                 ui,
                 ed,
@@ -1304,31 +1340,31 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                 params_at(pmt, &(base + 1..base + 9).collect::<Vec<_>>()),
             );
         });
-        leftovers(ui, ed, t, &ptl, "More (partial)", &used);
+        leftovers(ui, ed, t, &ptl, tr("More (partial)"), &used);
     });
     ui.add_space(12.0);
-    ui.label(theme::section(ui, "Whole tone"));
+    ui.label(theme::section(ui, tr("Whole tone")));
     ui.add_space(4.0);
     flow(ui, |ui| {
         let used = HashSet::new();
-        leftovers(ui, ed, t, "PCMEX_common", "Common", &used);
+        leftovers(ui, ed, t, "PCMEX_common", tr("Common"), &used);
         let u2 = HashSet::new();
-        leftovers(ui, ed, t, "PCMEX_synCom", "Unison & Drift", &u2);
+        leftovers(ui, ed, t, "PCMEX_synCom", tr("Unison & Drift"), &u2);
         let u3 = HashSet::new();
         leftovers(
             ui,
             ed,
             t,
             "PCMEX_synPmt",
-            "Structure (Ring / Cross Mod)",
+            tr("Structure (Ring / Cross Mod)"),
             &u3,
         );
         let mut u4 = HashSet::new();
-        leftovers(ui, ed, t, "PCMEX_pmt", "Partial Mix", &{
+        leftovers(ui, ed, t, "PCMEX_pmt", tr("Partial Mix"), &{
             u4.extend((0..4u32).flat_map(|i| 2 + 9 * i..11 + 9 * i));
             u4
         });
-        card(ui, "Tone Effect (MFX)", CARD_W, |ui| {
+        card(ui, tr("Tone Effect (MFX)"), CARD_W, |ui| {
             let mt = data().table("PCMEX_mfx");
             let ty = ed
                 .image(t)
@@ -1338,7 +1374,7 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
             ui.label(theme::title(fx_name("mfx", ty), 14.0));
             let mut sel = ty;
             egui::ComboBox::from_id_salt(("tonefx", part))
-                .selected_text("Change type")
+                .selected_text(tr("Change type"))
                 .height(400.0)
                 .show_ui(ui, |ui| {
                     for f in fx_types("mfx") {
@@ -1365,7 +1401,7 @@ fn wave_name(ed: &Editor, t: Target, block: &str) -> Option<String> {
     let gid = b.get(28)? as u32;
     let num = b.get(32)?;
     if num == 0 {
-        return Some("Off".into());
+        return Some(tr("Off").into());
     }
     if gtype != 0 {
         return Some(format!("#{num}"));
@@ -1393,17 +1429,17 @@ pub fn system(ui: &mut Ui, ed: &mut Editor) {
     theme::card(ui).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(
+                RichText::new(tr(
                     "System settings change at once but are only kept after a restart once stored.",
-                )
+                ))
                 .color(pal.weak),
             );
             if ui
-                .add(theme::primary(ui, "Store System Settings"))
+                .add(theme::primary(ui, tr("Store System Settings")))
                 .clicked()
             {
                 ed.session.write_system();
-                ed.tell("System settings stored");
+                ed.tell(tr("System settings stored"));
             }
         });
     });
@@ -1430,12 +1466,20 @@ pub fn system(ui: &mut Ui, ed: &mut Editor) {
             .iter()
             .any(|k| l.contains(k))
         });
-        group(ui, ed, t, "Sys_common", "General", &general, &mut used);
+        group(ui, ed, t, "Sys_common", tr("General"), &general, &mut used);
         let tuning =
             pick(&|l| l.contains("Tune") || l.contains("Transpose") || l.contains("Key Shift"));
-        group(ui, ed, t, "Sys_common", "Tuning", &tuning, &mut used);
+        group(ui, ed, t, "Sys_common", tr("Tuning"), &tuning, &mut used);
         let out = pick(&|l| l.contains("Output") || l.contains("Speaker") || l.contains("MIDI"));
-        group(ui, ed, t, "Sys_common", "Output & MIDI", &out, &mut used);
+        group(
+            ui,
+            ed,
+            t,
+            "Sys_common",
+            tr("Output & MIDI"),
+            &out,
+            &mut used,
+        );
         let play = pick(&|l| {
             [
                 "Breath",
@@ -1450,20 +1494,28 @@ pub fn system(ui: &mut Ui, ed: &mut Editor) {
             .iter()
             .any(|k| l.contains(k))
         });
-        group(ui, ed, t, "Sys_common", "Playing", &play, &mut used);
+        group(ui, ed, t, "Sys_common", tr("Playing"), &play, &mut used);
         let keys = pick(&|l| l.starts_with("Key Function"));
-        group(ui, ed, t, "Sys_common", "Key Functions", &keys, &mut used);
+        group(
+            ui,
+            ed,
+            t,
+            "Sys_common",
+            tr("Key Functions"),
+            &keys,
+            &mut used,
+        );
         let src = pick(&|l| l.contains("Source") || l.contains("Harmony") || l.contains("Motion"));
         group(
             ui,
             ed,
             t,
             "Sys_common",
-            "Sources, Harmony & Motion",
+            tr("Sources, Harmony & Motion"),
             &src,
             &mut used,
         );
-        leftovers(ui, ed, t, "Sys_common", "More", &used);
+        leftovers(ui, ed, t, "Sys_common", tr("More"), &used);
     });
 }
 

@@ -21,6 +21,8 @@ use aerophone_core::setlist::{self, FileEntry, SetlistFile};
 use aerophone_core::syx;
 
 use super::{Editor, SETTLE, TAG_SCENE};
+use crate::i18n::{tr, trn};
+use crate::tr;
 
 /// A user scene slot nobody uses.
 const EMPTY: &str = "INIT SCENE";
@@ -90,7 +92,7 @@ impl Default for Playlist {
     fn default() -> Self {
         Playlist {
             lists: vec![Setlist {
-                name: "Setlist 1".into(),
+                name: tr!("Setlist {n}", n = 1),
                 entries: Vec::new(),
             }],
             current: 0,
@@ -174,7 +176,7 @@ impl Playlist {
                         .map(|n| (n, slot_name.to_string()));
                     if lists.is_empty() {
                         lists.push(Setlist {
-                            name: "Setlist 1".into(),
+                            name: tr!("Setlist {n}", n = 1),
                             entries: Vec::new(),
                         });
                     }
@@ -247,7 +249,7 @@ impl Playlist {
     /// Write it to disk. Returns an error message on failure.
     fn save(&self, device: u8) -> Result<(), String> {
         let Some(dir) = &self.dir else { return Ok(()) };
-        let fail = |e: std::io::Error| format!("Couldn't save the setlists: {e}");
+        let fail = |e: std::io::Error| tr!("Couldn't save the setlists: {e}", e);
         std::fs::create_dir_all(dir).map_err(fail)?;
         let mut written = std::collections::HashSet::new();
         for (l, list) in self.lists.iter().enumerate() {
@@ -309,7 +311,7 @@ impl Playlist {
             n => n.to_string(),
         };
         let base = if base.is_empty() {
-            "Imported setlist".to_string()
+            tr("Imported setlist").to_string()
         } else {
             base
         };
@@ -354,11 +356,11 @@ impl Editor {
         self.write_file(
             path,
             &bytes,
-            format!(
-                "Exported setlist \"{}\" ({n} entr{}) to {}",
-                file.name,
-                if n == 1 { "y" } else { "ies" },
-                path.display()
+            tr!(
+                "Exported setlist \"{name}\" ({entries}) to {path}",
+                name = file.name,
+                entries = trn(n, "{n} entry", "{n} entries"),
+                path = path.display()
             ),
         );
     }
@@ -367,7 +369,7 @@ impl Editor {
     pub fn setlist_import(&mut self, path: &Path) {
         let read = match std::fs::read(path) {
             Ok(b) => setlist::read(&b),
-            Err(e) => return self.warn(format!("Couldn't read {}: {e}", path.display())),
+            Err(e) => return self.warn(tr!("Couldn't read {path}: {e}", path = path.display(), e)),
         };
         let read = match read {
             Ok(r) => r,
@@ -381,21 +383,19 @@ impl Editor {
             .unwrap_or_default();
         let name = self.playlist.add_from_file(read.list, &stem);
         self.save_playlist();
-        let entries = format!("{n} entr{}", if n == 1 { "y" } else { "ies" });
-        let msg = format!("Imported setlist \"{name}\" ({entries})");
+        let entries = trn(n, "{n} entry", "{n} entries");
+        let msg = tr!("Imported setlist \"{name}\" ({entries})", name, entries);
         if read.damaged > 0 {
-            self.warn(format!(
-                "{msg}; {} damaged entr{} left out",
+            let left_out = trn(
                 read.damaged,
-                if read.damaged == 1 {
-                    "y was"
-                } else {
-                    "ies were"
-                }
-            ));
+                "{n} damaged entry was left out",
+                "{n} damaged entries were left out",
+            );
+            self.warn(format!("{msg}; {left_out}"));
         } else if read.cut_short {
             self.warn(format!(
-                "{msg}; the file ends early, so entries may be missing"
+                "{msg}; {}",
+                tr("the file ends early, so entries may be missing")
             ));
         } else {
             self.tell(msg);
@@ -446,7 +446,7 @@ impl Editor {
     /// active entry.
     pub fn playlist_add(&mut self) {
         if !self.scene.is_loaded() {
-            return self.warn("The scene hasn't finished loading.");
+            return self.warn(tr("The scene hasn't finished loading."));
         }
         let source = self
             .setup
@@ -467,7 +467,7 @@ impl Editor {
         self.playlist.active = Some(self.playlist.entries().len() - 1);
         self.playlist.at = self.current_scene();
         self.save_playlist();
-        self.tell(format!("Added \"{name}\" to the playlist"));
+        self.tell(tr!("Added \"{name}\" to the setlist", name));
     }
 
     pub fn playlist_remove(&mut self, i: usize) {
@@ -521,7 +521,7 @@ impl Editor {
     /// Add an empty setlist and show it.
     pub fn setlist_new(&mut self, name: &str) {
         let name = match name.trim() {
-            "" => format!("Setlist {}", self.playlist.lists.len() + 1),
+            "" => tr!("Setlist {n}", n = self.playlist.lists.len() + 1),
             n => n.to_string(),
         };
         self.playlist_capture(false);
@@ -561,7 +561,7 @@ impl Editor {
             .extend(list.entries.into_iter().filter_map(|e| e.slot));
         if self.playlist.lists.is_empty() {
             self.playlist.lists.push(Setlist {
-                name: "Setlist 1".into(),
+                name: tr!("Setlist {n}", n = 1),
                 entries: Vec::new(),
             });
         }
@@ -571,7 +571,7 @@ impl Editor {
         if self.playlist.current >= l && self.playlist.current > 0 {
             self.playlist.current -= 1;
         }
-        self.tell(format!("Deleted setlist \"{}\"", list.name));
+        self.tell(tr!("Deleted setlist \"{name}\"", name = list.name));
         self.save_playlist();
     }
 
@@ -633,7 +633,7 @@ impl Editor {
             return;
         }
         if self.restore.is_some() || self.backup.is_some() {
-            return self.warn("Wait for the backup or restore to finish first.");
+            return self.warn(tr("Wait for the backup or restore to finish first."));
         }
         // Keep the edits made to the entry playing now.
         self.playlist_capture(false);
@@ -682,20 +682,23 @@ impl Editor {
                 self.setup.apply(Area::Setup.base(), &bank);
                 self.current = self.current_scene();
                 self.playlist.at = self.current;
-                self.tell(format!(
-                    "Stored \"{name}\" in {} for the playlist",
-                    slot_label(n)
+                self.tell(tr!(
+                    "Stored \"{name}\" in {slot} for the setlist",
+                    name,
+                    slot = slot_label(n)
                 ));
             }
             None => {
                 self.playlist.at = self.current_scene();
                 let why = if self.user_names.iter().all(|n| n.is_empty()) {
-                    "scene names are still loading"
+                    tr("scene names are still loading")
                 } else {
-                    "no empty user scene left"
+                    tr("no empty user scene left")
                 };
-                self.tell(format!(
-                    "Playing \"{name}\" from the Temporary Scene ({why}, so it isn't stored)"
+                self.tell(tr!(
+                    "Playing \"{name}\" from the Temporary Scene ({why}, so it isn't stored)",
+                    name,
+                    why
                 ));
             }
         }
@@ -806,7 +809,7 @@ impl Editor {
         match (&e.slot, e.changed, e.stored) {
             // Stored: edited, or copied over from another unit.
             (Some((n, _)), _, true) => slot_label(*n),
-            (_, true, _) => "edited".into(),
+            (_, true, _) => tr("edited").into(),
             _ => e.source_ref().map_or_else(String::new, |r| r.to_string()),
         }
     }

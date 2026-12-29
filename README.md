@@ -44,7 +44,8 @@ Copyright © 2027 Eric Dannewitz. If you find it useful, you can [buy me a coffe
 - **A/B compare:** while you edit, the **A | B** switch in the top bar (or **Compare with Original**, ⌘B) flips the instrument between your edits (A) and the scene as loaded or last saved (B), sending only what differs. Editing waits until you switch back to A; **Use Current as Original** sets a new compare point.
 - **Pedals & page turners:** choose in Preferences which keys and MIDI messages step through the setlist (or the scenes): **Learn** takes the next key, or the next note, controller or program change from the Aerophone (S1/S2) or from a second MIDI input such as a pedal board. The setlist lights up briefly with each press.
 - **Live feedback:** breath and pitch bend meters, the playing note, and edits made on the AE-30's panel appear in the editor.
-- **Mac and Windows:** a native menu bar and unified title bar on macOS, and a menu in the window on Windows. Preferences cover theme, accent colour, corners, interface size and knob speed.
+- **Mac and Windows:** a native menu bar and unified title bar on macOS, and a menu in the window on Windows. Preferences cover language, theme, accent colour, corners, interface size and knob speed.
+- **English, Deutsch, 日本語:** the interface follows the system language or the one chosen in Preferences (instrument parameter names stay Roland's own, as on the instrument).
 
 ## Building
 

@@ -142,6 +142,7 @@ dependencies = [
  "eframe",
  "embed-resource",
  "image",
+ "memmap2",
  "midir",
  "miniz_oxide 0.8.9",
  "muda",
@@ -149,6 +150,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "sha2",
+ "sys-locale",
  "ureq",
  "windows-sys 0.61.2",
 ]

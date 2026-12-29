@@ -5,6 +5,7 @@
 use eframe::egui::{Color32, Key};
 
 use crate::control::{Action, Trigger};
+use crate::i18n::{mark, tr, Lang};
 
 use super::commands::ThemeChoice;
 use super::theme::{Look, MAX_CORNERS, SCALES};
@@ -18,10 +19,11 @@ pub enum KnobSpeed {
 }
 
 impl KnobSpeed {
+    /// Labels are English; show them with `tr`.
     pub const ALL: [(KnobSpeed, &'static str); 3] = [
-        (KnobSpeed::Slow, "Slow"),
-        (KnobSpeed::Normal, "Normal"),
-        (KnobSpeed::Fast, "Fast"),
+        (KnobSpeed::Slow, mark("Slow")),
+        (KnobSpeed::Normal, mark("Normal")),
+        (KnobSpeed::Fast, mark("Fast")),
     ];
 
     /// Pixels of mouse travel for a knob's whole range.
@@ -53,10 +55,10 @@ pub enum SetlistSize {
 
 impl SetlistSize {
     pub const ALL: [(SetlistSize, &'static str); 4] = [
-        (SetlistSize::Small, "Small"),
-        (SetlistSize::Medium, "Medium"),
-        (SetlistSize::Large, "Large"),
-        (SetlistSize::ExtraLarge, "Extra large"),
+        (SetlistSize::Small, mark("Small")),
+        (SetlistSize::Medium, mark("Medium")),
+        (SetlistSize::Large, mark("Large")),
+        (SetlistSize::ExtraLarge, mark("Extra large")),
     ];
 
     /// Factor for the entries' text and row height.
@@ -103,6 +105,8 @@ pub struct Prefs {
     pub midi: [Vec<Trigger>; 4],
     /// The extra MIDI input for control messages (port label).
     pub control_port: Option<String>,
+    /// The interface language; `None` follows the system.
+    pub lang: Option<Lang>,
 }
 
 /// Keys page turners send: next = Page Down, → or Space; previous = Page
@@ -123,8 +127,8 @@ pub fn key_label(k: Key) -> &'static str {
         Key::ArrowRight => "→",
         Key::ArrowUp => "↑",
         Key::ArrowDown => "↓",
-        Key::PageUp => "Page Up",
-        Key::PageDown => "Page Down",
+        Key::PageUp => tr("Page Up"),
+        Key::PageDown => tr("Page Down"),
         _ => k.name(),
     }
 }
@@ -145,6 +149,7 @@ impl Default for Prefs {
             keys: default_keys(),
             midi: Default::default(),
             control_port: None,
+            lang: None,
         }
     }
 }
@@ -207,6 +212,7 @@ impl Prefs {
                 }
                 "pedals" => p.pedals = v != "0",
                 "control_port" => p.control_port = (!v.is_empty()).then(|| v.to_string()),
+                "language" => p.lang = Lang::from_locale(v),
                 k => {
                     for a in Action::ALL {
                         if k == format!("keys_{}", a.key()) {
@@ -251,6 +257,7 @@ impl Prefs {
             t += &format!("keys_{}={}\n", a.key(), keys.join(" "));
             t += &format!("midi_{}={}\n", a.key(), midi.join(" "));
         }
+        t += &format!("language={}\n", self.lang.map_or("system", Lang::code));
         if let Some(port) = &self.control_port {
             t += &format!("control_port={port}\n");
         }
@@ -310,10 +317,13 @@ mod tests {
                 vec![],
             ],
             control_port: Some("micro lite Port 1".into()),
+            lang: Some(Lang::Ja),
         };
         assert_eq!(Prefs::parse(&p.to_text()), p);
         // Files from before the pedal settings: the page-turner defaults.
         assert_eq!(Prefs::parse("theme=dark").keys, default_keys());
+        assert_eq!(Prefs::parse("language=system").lang, None);
+        assert_eq!(Prefs::parse("language=de").lang, Some(Lang::De));
         assert_eq!(
             Prefs::parse("junk\ncorners=99"),
             Prefs {

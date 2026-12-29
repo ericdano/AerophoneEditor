@@ -16,6 +16,8 @@ use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem,
 
 use super::commands::{Command, MenuState, ThemeChoice, TABS};
 use super::APP_NAME;
+use crate::i18n::{self, tr, Lang};
+use crate::tr;
 
 pub struct NativeMenu {
     _menu: Menu,
@@ -35,6 +37,8 @@ pub struct NativeMenu {
     themes: Vec<(ThemeChoice, CheckMenuItem)>,
     tabs: Vec<(super::Tab, CheckMenuItem)>,
     shown: Option<MenuState>,
+    /// The language the labels are in (the app rebuilds the menu on a switch).
+    pub lang: Lang,
 }
 
 fn key(code: Code) -> Option<Accelerator> {
@@ -55,38 +59,63 @@ impl NativeMenu {
             commands.insert(i.id().clone(), cmd);
             i
         };
-        let about = item(&format!("About {APP_NAME}"), Command::About, None);
-        let updates = item("Check for Updates…", Command::CheckUpdates, None);
-        let settings = item("Settings…", Command::Preferences, key(Code::Comma));
+        let about = item(&tr!("About {app}", app = APP_NAME), Command::About, None);
+        let updates = item(tr("Check for Updates…"), Command::CheckUpdates, None);
+        let settings = item(tr("Settings…"), Command::Preferences, key(Code::Comma));
 
-        let save = item("Save to User Scene…", Command::SaveScene, key(Code::KeyS));
-        let import = item("Import Scene…", Command::Import, key(Code::KeyO));
-        let export = item("Export Scene…", Command::Export, key(Code::KeyE));
-        let backup = item("Back Up…", Command::Backup, None);
-        let restore = item("Restore Backup…", Command::Restore, None);
-        let import_setlist = item("Import Setlist…", Command::ImportSetlist, None);
-        let export_setlist = item("Export Setlist…", Command::ExportSetlist, None);
-        let zenology = item("Export Tones to ZENOLOGY…", Command::ExportZenology, None);
+        let save = item(
+            tr("Save to User Scene…"),
+            Command::SaveScene,
+            key(Code::KeyS),
+        );
+        let import = item(tr("Import Scene…"), Command::Import, key(Code::KeyO));
+        let export = item(tr("Export Scene…"), Command::Export, key(Code::KeyE));
+        let backup = item(tr("Back Up…"), Command::Backup, None);
+        let restore = item(tr("Restore Backup…"), Command::Restore, None);
+        let import_setlist = item(tr("Import Setlist…"), Command::ImportSetlist, None);
+        let export_setlist = item(tr("Export Setlist…"), Command::ExportSetlist, None);
+        let zenology = item(
+            tr("Export Tones to ZENOLOGY…"),
+            Command::ExportZenology,
+            None,
+        );
         let convert = item(
-            "Convert Backup Tones to ZENOLOGY…",
+            tr("Convert Backup Tones to ZENOLOGY…"),
             Command::ConvertZenology,
             None,
         );
 
-        let undo = item("Undo", Command::Undo, key(Code::KeyZ));
-        let redo = item("Redo", Command::Redo, shift_key(Code::KeyZ));
-        let snapshot = item("Use Current as Original", Command::CompareSnapshot, None);
+        let undo = item(tr("Undo"), Command::Undo, key(Code::KeyZ));
+        let redo = item(tr("Redo"), Command::Redo, shift_key(Code::KeyZ));
+        let snapshot = item(
+            tr("Use Current as Original"),
+            Command::CompareSnapshot,
+            None,
+        );
 
-        let prev = item("Previous Scene", Command::PrevScene, key(Code::BracketLeft));
-        let next = item("Next Scene", Command::NextScene, key(Code::BracketRight));
-        let reload = item("Reload from Aerophone", Command::Reload, key(Code::KeyR));
-        let connect = item("Connect", Command::Reconnect, None);
-        let disconnect = item("Disconnect", Command::Disconnect, None);
-        let demo = item("Demo Mode", Command::Demo, None);
+        let prev = item(
+            tr("Previous Scene"),
+            Command::PrevScene,
+            key(Code::BracketLeft),
+        );
+        let next = item(
+            tr("Next Scene"),
+            Command::NextScene,
+            key(Code::BracketRight),
+        );
+        let reload = item(
+            tr("Reload from Aerophone"),
+            Command::Reload,
+            key(Code::KeyR),
+        );
+        let connect = item(tr("Connect"), Command::Reconnect, None);
+        let disconnect = item(tr("Disconnect"), Command::Disconnect, None);
+        let demo = item(tr("Demo Mode"), Command::Demo, None);
 
-        let support = item("Roland AE-30 Manuals", Command::RolandSupport, None);
+        let support = item(tr("Roland AE-30 Manuals"), Command::RolandSupport, None);
         // Checked while the original (B) plays.
-        let compare = CheckMenuItem::new("Compare with Original", false, false, key(Code::KeyB));
+        let compare =
+            CheckMenuItem::new(tr("Compare with Original"), false, false, key(Code::KeyB));
         commands.insert(compare.id().clone(), Command::Compare);
 
         let digit = [
@@ -99,17 +128,17 @@ impl NativeMenu {
             Code::Digit7,
         ];
         let mut tabs = Vec::new();
-        let view_menu = Submenu::new("View", true);
+        let view_menu = Submenu::new(tr("View"), true);
         for (i, &(t, label, _)) in TABS.iter().enumerate() {
-            let c = CheckMenuItem::new(label, true, false, key(digit[i]));
+            let c = CheckMenuItem::new(tr(label), true, false, key(digit[i]));
             commands.insert(c.id().clone(), Command::Tab(t));
             let _ = view_menu.append(&c);
             tabs.push((t, c));
         }
-        let theme_menu = Submenu::new("Appearance", true);
+        let theme_menu = Submenu::new(tr("Appearance"), true);
         let mut themes = Vec::new();
         for (t, label) in ThemeChoice::ALL {
-            let c = CheckMenuItem::new(label, true, false, None);
+            let c = CheckMenuItem::new(tr(label), true, false, None);
             commands.insert(c.id().clone(), Command::Theme(t));
             let _ = theme_menu.append(&c);
             themes.push((t, c));
@@ -123,15 +152,15 @@ impl NativeMenu {
             &sep(),
             &settings,
             &sep(),
-            &PredefinedMenuItem::services(None),
+            &PredefinedMenuItem::services(Some(tr("Services"))),
             &sep(),
-            &PredefinedMenuItem::hide(None),
-            &PredefinedMenuItem::hide_others(None),
-            &PredefinedMenuItem::show_all(None),
+            &PredefinedMenuItem::hide(Some(&tr!("Hide {app}", app = APP_NAME))),
+            &PredefinedMenuItem::hide_others(Some(tr("Hide Others"))),
+            &PredefinedMenuItem::show_all(Some(tr("Show All"))),
             &sep(),
-            &PredefinedMenuItem::quit(None),
+            &PredefinedMenuItem::quit(Some(&tr!("Quit {app}", app = APP_NAME))),
         ]);
-        let file_menu = Submenu::new("File", true);
+        let file_menu = Submenu::new(tr("File"), true);
         let _ = file_menu.append_items(&[
             &save,
             &sep(),
@@ -147,17 +176,17 @@ impl NativeMenu {
             &zenology,
             &convert,
             &sep(),
-            &PredefinedMenuItem::close_window(None),
+            &PredefinedMenuItem::close_window(Some(tr("Close Window"))),
         ]);
-        let edit_menu = Submenu::new("Edit", true);
+        let edit_menu = Submenu::new(tr("Edit"), true);
         let _ = edit_menu.append_items(&[&undo, &redo, &sep(), &compare, &snapshot]);
         let _ = view_menu.append_items(&[
             &sep(),
             &theme_menu,
             &sep(),
-            &PredefinedMenuItem::fullscreen(None),
+            &PredefinedMenuItem::fullscreen(Some(tr("Enter Full Screen"))),
         ]);
-        let scene_menu = Submenu::new("Scene", true);
+        let scene_menu = Submenu::new(tr("Scene"), true);
         let _ = scene_menu.append_items(&[&prev, &next, &sep(), &reload]);
         let device_menu = Submenu::new("Aerophone", true);
         let _ = device_menu.append_items(&[
@@ -166,14 +195,14 @@ impl NativeMenu {
             &PredefinedMenuItem::separator(),
             &demo,
         ]);
-        let window_menu = Submenu::new("Window", true);
+        let window_menu = Submenu::new(tr("Window"), true);
         let _ = window_menu.append_items(&[
-            &PredefinedMenuItem::minimize(None),
-            &PredefinedMenuItem::maximize(None),
+            &PredefinedMenuItem::minimize(Some(tr("Minimize"))),
+            &PredefinedMenuItem::maximize(Some(tr("Zoom"))),
             &sep(),
-            &PredefinedMenuItem::bring_all_to_front(None),
+            &PredefinedMenuItem::bring_all_to_front(Some(tr("Bring All to Front"))),
         ]);
-        let help_menu = Submenu::new("Help", true);
+        let help_menu = Submenu::new(tr("Help"), true);
         let _ = help_menu.append(&support);
 
         let menu = Menu::new();
@@ -216,6 +245,7 @@ impl NativeMenu {
             themes,
             tabs,
             shown: None,
+            lang: i18n::current(),
         }
     }
 
@@ -253,8 +283,11 @@ impl NativeMenu {
         self.restore.set_enabled(s.online && !s.backing_up);
         self.export_setlist.set_enabled(s.setlist);
         self.zenology.set_enabled(s.online && !s.backing_up);
-        self.connect
-            .set_text(if s.online { "Reconnect" } else { "Connect" });
+        self.connect.set_text(if s.online {
+            tr("Reconnect")
+        } else {
+            tr("Connect")
+        });
         for (t, c) in &self.themes {
             c.set_checked(*t == s.theme);
         }

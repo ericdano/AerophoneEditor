@@ -18,7 +18,9 @@ use aerophone_core::svz;
 use aerophone_core::sysex::{Addr, Identity, Model};
 use aerophone_core::syx;
 
+use crate::i18n::{tr, trn};
 use crate::midi::{self, Link, Waker};
+use crate::tr;
 
 mod compare;
 mod favorites;
@@ -222,19 +224,21 @@ pub fn restore_plan(
     let mut out = Vec::new();
     for (i, (area, img)) in file.into_iter().enumerate() {
         if !img.is_loaded() {
-            return Err(format!("scene {} in the file is incomplete", i + 1));
+            return Err(tr!("scene {n} in the file is incomplete", n = i + 1));
         }
         let slot = match (start, area) {
             (Some(s), _) => s + i as u16,
             (None, Area::UserScene(n)) => n,
             (None, _) => {
-                return Err("this file isn't a user-scene backup: choose a slot to start at".into())
+                return Err(
+                    tr("this file isn't a user-scene backup: choose a slot to start at").into(),
+                )
             }
         };
         if slot >= 600 {
-            return Err(format!(
-                "not enough slots: scene {} would go past U12-50",
-                i + 1
+            return Err(tr!(
+                "not enough slots: scene {n} would go past U12-50",
+                n = i + 1
             ));
         }
         out.push((slot, img));
@@ -310,13 +314,14 @@ pub fn first_difference(written: &Image, read: &Image) -> Option<String> {
     let (k, i) = *differences(written, read).first()?;
     let (w, r) = (&written.blocks[k], &read.blocks[k]);
     Some(if !r.is_loaded() {
-        format!("{} not read back", w.name())
+        tr!("{block} not read back", block = w.name())
     } else {
-        format!(
-            "{} byte {i:#04x}: wrote {:02X}, read {:02X}",
-            w.name(),
-            w.data[i],
-            r.data[i]
+        tr!(
+            "{block} byte {offset}: wrote {wrote}, read {read}",
+            block = w.name(),
+            offset = format!("{i:#04x}"),
+            wrote = format!("{:02X}", w.data[i]),
+            read = format!("{:02X}", r.data[i])
         )
     })
 }
@@ -581,6 +586,8 @@ impl Editor {
         if self.port_misses < 2 {
             return;
         }
+        // English: the welcome screen tells "no MIDI…" errors apart; it shows
+        // its own translated headline with this as the details.
         let e = format!("no MIDI port \"{}\" any more (disconnected)", link.in_label);
         self.disconnect();
         self.conn = Conn::Failed(e);
@@ -744,7 +751,7 @@ impl Editor {
                 // pairing). Holding on to it stopped all retries.
                 self.disconnect();
                 self.conn = Conn::Failed(
-                    "The Aerophone didn't answer. Is it on, with its USB driver mode set to Generic?"
+                    tr("The Aerophone didn't answer. Is it on, with its USB driver mode set to Generic?")
                         .into(),
                 );
             }
@@ -1030,8 +1037,7 @@ impl Editor {
         log(format_args!("no answer: link lost"));
         self.disconnect();
         self.conn = Conn::Failed(
-            "The Aerophone stopped answering over Bluetooth. Reconnecting… (if this keeps \
-             happening, switch it off and on, or connect it by USB)"
+            tr("The Aerophone stopped answering over Bluetooth. Reconnecting… (if this keeps happening, switch it off and on, or connect it by USB)")
                 .into(),
         );
     }
@@ -1126,7 +1132,7 @@ impl Editor {
             if let Some(n) = t.scene_name() {
                 return n;
             }
-            return format!("User Tone {}", idx + 1);
+            return tr!("User Tone {n}", n = idx + 1);
         }
         if let Some(n) = data().tone_name(msb, lsb, pc) {
             return n.to_string();
@@ -1176,7 +1182,9 @@ impl Editor {
     fn part1_locked(&mut self, t: Target, block: &str) -> bool {
         let locked = self.part1_busy() && (t == Target::Tone(1) || block == "Perf_part_1");
         if locked {
-            self.warn("Part 1 is in use by the tone backup/restore until it finishes.");
+            self.warn(tr(
+                "Part 1 is in use by the tone backup/restore until it finishes.",
+            ));
         }
         locked
     }
@@ -1225,7 +1233,7 @@ impl Editor {
             "Perf_common",
             0,
             &name_bytes(name),
-            "Scene name",
+            tr("Scene name"),
         );
     }
 
@@ -1235,7 +1243,7 @@ impl Editor {
             "PCMEX_common",
             0,
             &name_bytes(name),
-            "Tone name",
+            tr("Tone name"),
         );
     }
 
@@ -1249,7 +1257,7 @@ impl Editor {
             &format!("Perf_part_{part}"),
             2,
             &[msb, lsb, pc],
-            "Tone",
+            tr("Tone"),
         );
         if (1..=4).contains(&part) {
             self.tone_reload[usize::from(part - 1)] = Some(Instant::now() + SETTLE);
@@ -1269,7 +1277,7 @@ impl Editor {
         if let Some(e) = self.undo.pop() {
             let old = e.old.clone();
             self.apply_edit(&e, &old);
-            self.tell(format!("Undid {}", e.label));
+            self.tell(tr!("Undid {what}", what = e.label));
             self.redo.push(e);
         }
     }
@@ -1281,7 +1289,7 @@ impl Editor {
         if let Some(e) = self.redo.pop() {
             let new = e.new.clone();
             self.apply_edit(&e, &new);
-            self.tell(format!("Redid {}", e.label));
+            self.tell(tr!("Redid {what}", what = e.label));
             self.undo.push(e);
         }
     }
@@ -1290,7 +1298,7 @@ impl Editor {
 
     pub fn select_scene(&mut self, msb: u8, lsb: u8, pc: u8) {
         if self.part1_busy() || self.restore.is_some() {
-            return self.warn("Wait for the backup or restore to finish first.");
+            return self.warn(tr("Wait for the backup or restore to finish first."));
         }
         self.compare_clear();
         self.session.select_scene(msb, lsb, pc);
@@ -1350,12 +1358,11 @@ impl Editor {
         }
         self.set_user_name(n, name.trim_end().to_string());
         self.dirty = false;
-        self.tell(format!(
-            "Saved \"{}\" to user scene {:03} (U{:02}-{:02})",
-            name.trim_end(),
-            n + 1,
-            n / 50 + 1,
-            n % 50 + 1
+        self.tell(tr!(
+            "Saved \"{name}\" to user scene {num} ({slot})",
+            name = name.trim_end(),
+            num = format!("{:03}", n + 1),
+            slot = format!("U{:02}-{:02}", n / 50 + 1, n % 50 + 1)
         ));
         // Re-read the setup to see where the unit now is.
         self.scene_reload = None;
@@ -1368,7 +1375,7 @@ impl Editor {
             return;
         }
         if self.part1_busy() {
-            return self.warn("Wait for the tone backup or restore to finish first.");
+            return self.warn(tr("Wait for the tone backup or restore to finish first."));
         }
         let model = self.device_name();
         let item = Item::UserTone(idx);
@@ -1395,10 +1402,10 @@ impl Editor {
             ),
             &[71, lsb, pc],
         );
-        self.tell(format!(
-            "Saved tone \"{}\" to user tone {}",
-            name.trim_end(),
-            idx + 1
+        self.tell(tr!(
+            "Saved tone \"{name}\" to user tone {n}",
+            name = name.trim_end(),
+            n = idx + 1
         ));
     }
 
@@ -1407,11 +1414,11 @@ impl Editor {
     pub fn export_tone_svz(&mut self, part: u8, path: &Path) {
         let tone = &self.tones[usize::from(part - 1)];
         if !tone.is_loaded() {
-            return self.warn("The tone hasn't finished loading.");
+            return self.warn(tr("The tone hasn't finished loading."));
         }
         match std::fs::write(path, svz::write(tone)) {
-            Ok(()) => self.tell(format!("Exported the tone to {}", path.display())),
-            Err(e) => self.warn(format!("Couldn't write {}: {e}", path.display())),
+            Ok(()) => self.tell(tr!("Exported the tone to {path}", path = path.display())),
+            Err(e) => self.warn(tr!("Couldn't write {path}: {e}", path = path.display(), e)),
         }
     }
 
@@ -1423,25 +1430,28 @@ impl Editor {
             return;
         }
         if part == 1 && self.part1_busy() {
-            return self.warn("Wait for the tone backup or restore to finish first.");
+            return self.warn(tr("Wait for the tone backup or restore to finish first."));
         }
         let p = usize::from(part - 1);
         if !self.tone_editable(part) {
-            return self.warn(format!(
-                "Part {part} plays a tone that can't be edited. Choose a ZEN-Core tone for it first."
+            return self.warn(tr!(
+                "Part {part} plays a tone that can't be edited. Choose a ZEN-Core tone for it first.",
+                part
             ));
         }
         if !self.tones[p].is_loaded() {
-            return self.warn("The tone hasn't finished loading.");
+            return self.warn(tr("The tone hasn't finished loading."));
         }
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
-            Err(e) => return self.warn(format!("Couldn't read {}: {e}", path.display())),
+            Err(e) => return self.warn(tr!("Couldn't read {path}: {e}", path = path.display(), e)),
         };
         let mut img = self.tones[p].clone();
         let (name, count) = match svz::read_into(&mut img, &bytes) {
             Ok(r) => r,
-            Err(e) => return self.warn(format!("Couldn't import {}: {e}", path.display())),
+            Err(e) => {
+                return self.warn(tr!("Couldn't import {path}: {e}", path = path.display(), e))
+            }
         };
         for (new, old) in img.blocks.iter().zip(&self.tones[p].blocks) {
             if new.data != old.data {
@@ -1452,23 +1462,29 @@ impl Editor {
         let target = Target::Tone(part);
         self.undo.retain(|e| e.target != target);
         self.redo.retain(|e| e.target != target);
-        let more = if count > 1 {
-            format!(" (the file holds {count} tones; this is the first)")
+        self.tell(if count > 1 {
+            tr!(
+                "Loaded \"{name}\" onto part {part} (the file holds {count} tones; this is the first). Save Tone… keeps it.",
+                name,
+                part,
+                count
+            )
         } else {
-            String::new()
-        };
-        self.tell(format!(
-            "Loaded \"{name}\" onto part {part}{more}. Save Tone… keeps it."
-        ));
+            tr!(
+                "Loaded \"{name}\" onto part {part}. Save Tone… keeps it.",
+                name,
+                part
+            )
+        });
     }
 
     pub fn export_scene(&mut self, path: &Path) {
         if !self.scene.is_loaded() {
-            return self.warn("The scene hasn't finished loading.");
+            return self.warn(tr("The scene hasn't finished loading."));
         }
         match std::fs::write(path, syx::scene_to_syx(&self.scene, self.session.device)) {
-            Ok(()) => self.tell(format!("Exported to {}", path.display())),
-            Err(e) => self.warn(format!("Couldn't write {}: {e}", path.display())),
+            Ok(()) => self.tell(tr!("Exported to {path}", path = path.display())),
+            Err(e) => self.warn(tr!("Couldn't write {path}: {e}", path = path.display(), e)),
         }
     }
 
@@ -1478,14 +1494,14 @@ impl Editor {
             return;
         }
         if self.part1_busy() || self.restore.is_some() {
-            return self.warn("Wait for the backup or restore to finish first.");
+            return self.warn(tr("Wait for the backup or restore to finish first."));
         }
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
-            Err(e) => return self.warn(format!("Couldn't read {}: {e}", path.display())),
+            Err(e) => return self.warn(tr!("Couldn't read {path}: {e}", path = path.display(), e)),
         };
         let Some(img) = syx::scene_from_syx(&bytes) else {
-            return self.warn("That file has no Aerophone scene in it.");
+            return self.warn(tr("That file has no Aerophone scene in it."));
         };
         for b in img.blocks.iter().filter(|b| b.is_loaded()) {
             self.scene.apply(b.addr, &b.data);
@@ -1497,9 +1513,9 @@ impl Editor {
         for t in &mut self.tone_reload {
             *t = Some(Instant::now() + SETTLE);
         }
-        self.tell(format!(
-            "Loaded \"{}\" — save it to a user scene to keep it",
-            img.scene_name().unwrap_or_default()
+        self.tell(tr!(
+            "Loaded \"{name}\" — save it to a user scene to keep it",
+            name = img.scene_name().unwrap_or_default()
         ));
     }
 
@@ -1519,10 +1535,10 @@ impl Editor {
     /// play those tones), each checked by reading it back.
     pub fn start_restore_with(&mut self, what: RestoreWhat) {
         if what.scenes.is_empty() && what.tones.is_empty() && what.system.is_none() {
-            return self.warn("Nothing to restore.");
+            return self.warn(tr("Nothing to restore."));
         }
         if self.library_busy() {
-            return self.warn("Wait for the backup or restore to finish first.");
+            return self.warn(tr("Wait for the backup or restore to finish first."));
         }
         let return_to = self
             .setup
@@ -1717,89 +1733,97 @@ impl Editor {
         let Some(r) = self.restore.take() else { return };
         let secs = r.started.elapsed().as_secs();
         let dev = self.device_name();
-        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         // What was written.
         let mut parts = Vec::new();
         let mut problems = Vec::new();
         let mut notes = Vec::new();
         if let Some(s) = &r.system_done {
-            parts.push("System settings".to_string());
+            parts.push(tr("System settings").to_string());
             if let Some(why) = &s.failed {
-                problems.push(format!("System settings didn't read back the same ({why})"));
+                problems.push(tr!(
+                    "System settings didn't read back the same ({why})",
+                    why
+                ));
             }
             if s.corrected > 0 {
-                notes.push(format!(
-                    "{} System values were set by the {dev} itself",
-                    s.corrected
+                notes.push(tr!(
+                    "{n} System values were set by the {dev} itself",
+                    n = s.corrected,
+                    dev
                 ));
             }
             notes.extend(s.note.clone());
         }
         if let Some(t) = &r.tones_done {
             if let Some(why) = &t.not_started {
-                problems.push(format!("no tones were written: {why}"));
+                problems.push(tr!("no tones were written: {why}", why));
             } else if t.next > 0 {
-                parts.push(plural(t.next, "tone"));
+                parts.push(trn(t.next, "{n} tone", "{n} tones"));
             }
             if let Some((slot, why)) = t.failed.first() {
-                problems.push(format!(
-                    "{} didn't read back the same (first: user tone {}, {why})",
-                    plural(t.failed.len(), "tone"),
-                    slot + 1
+                problems.push(tr!(
+                    "{tones} didn't read back the same (first: user tone {n}, {why})",
+                    tones = trn(t.failed.len(), "{n} tone", "{n} tones"),
+                    n = slot + 1,
+                    why
                 ));
             }
             if t.corrected > 0 {
-                notes.push(format!(
-                    "{} tone values were set by the {dev} itself",
-                    t.corrected
+                notes.push(tr!(
+                    "{n} tone values were set by the {dev} itself",
+                    n = t.corrected,
+                    dev
                 ));
             }
         }
         if r.next > 0 || r.tone_count + usize::from(r.system_done.is_some()) == 0 {
-            parts.push(plural(r.next, "scene"));
+            parts.push(trn(r.next, "{n} scene", "{n} scenes"));
         }
         if let Some((slot, why)) = r.failed.first() {
-            problems.push(format!(
-                "{} didn't read back the same (first: {:03}, {why})",
-                plural(r.failed.len(), "scene"),
-                slot + 1
+            problems.push(tr!(
+                "{scenes} didn't read back the same (first: {num}, {why})",
+                scenes = trn(r.failed.len(), "{n} scene", "{n} scenes"),
+                num = format!("{:03}", slot + 1),
+                why
             ));
         }
         if r.patched_bytes > 0 {
-            notes.push(format!(
-                "{} values the {dev} changed on saving were put back",
-                r.patched_bytes
+            notes.push(tr!(
+                "{n} values the {dev} changed on saving were put back",
+                n = r.patched_bytes,
+                dev
             ));
         }
         if r.corrected > 0 {
-            notes.push(format!(
-                "{} settings of unused effects or out-of-range values were set by the {dev} itself",
-                r.corrected
+            notes.push(tr!(
+                "{n} settings of unused effects or out-of-range values were set by the {dev} itself",
+                n = r.corrected,
+                dev
             ));
         }
         let what = join_and(&parts);
+        let time = format!("{}:{:02}", secs / 60, secs % 60);
         if r.cancelled {
-            self.warn(format!(
-                "Restore stopped after {}",
-                if what.is_empty() {
-                    "nothing".into()
-                } else {
-                    what
-                }
-            ));
-        } else if problems.is_empty() {
-            let fixed = if notes.is_empty() {
-                String::new()
+            self.warn(if what.is_empty() {
+                tr("Restore stopped before anything was restored").to_string()
             } else {
-                format!(" ({})", notes.join("; "))
-            };
-            self.tell(format!(
-                "Restored and checked {what} in {}:{:02}{fixed}",
-                secs / 60,
-                secs % 60
+                tr!("Restore stopped after {what}", what)
+            });
+        } else if problems.is_empty() && notes.is_empty() {
+            self.tell(tr!("Restored and checked {what} in {time}", what, time));
+        } else if problems.is_empty() {
+            self.tell(tr!(
+                "Restored and checked {what} in {time} ({notes})",
+                what,
+                time,
+                notes = notes.join("; ")
             ));
         } else {
-            self.warn(format!("Restored {what}; {}", problems.join("; ")));
+            self.warn(tr!(
+                "Restored {what}; {problems}",
+                what,
+                problems = problems.join("; ")
+            ));
         }
         if r.scenes_started {
             // Back to the scene the AE-30 was on (this also reloads the editor).
@@ -1842,10 +1866,10 @@ impl Editor {
             what.tones = false;
         }
         if what.scenes.is_empty() && !what.tones && !what.system {
-            return self.warn("Nothing to back up.");
+            return self.warn(tr("Nothing to back up."));
         }
         if self.library_busy() {
-            return self.warn("Wait for the backup or restore to finish first.");
+            return self.warn(tr("Wait for the backup or restore to finish first."));
         }
         self.backup = Some(Backup {
             path,
@@ -1903,9 +1927,13 @@ impl Editor {
     fn backup_tones_done(&mut self, job: ToneJob) {
         let Some(b) = &mut self.backup else { return };
         if job.cancelled || b.cancelled {
-            let what = if b.zenology { "Export" } else { "Backup" };
+            let msg = if b.zenology {
+                tr("Export cancelled")
+            } else {
+                tr("Backup cancelled")
+            };
             self.backup = None;
-            return self.tell(format!("{what} cancelled"));
+            return self.tell(msg);
         }
         b.tone_images = job.got;
         b.tone_failed = job.failed;
@@ -1987,7 +2015,7 @@ impl Editor {
         self.session.abort(TAG_LIB);
         self.pending.remove(&TAG_BACKUP);
         self.pending.remove(&TAG_LIB);
-        self.tell("Backup cancelled");
+        self.tell(tr("Backup cancelled"));
     }
 
     /// Read the next scene still missing, block by block (requests sent
@@ -2057,77 +2085,84 @@ impl Editor {
             self.session.device,
         );
         let secs = b.started.elapsed().as_secs();
-        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         let mut parts = Vec::new();
         if b.system_image.is_some() {
-            parts.push("System settings".to_string());
+            parts.push(tr("System settings").to_string());
         }
         if b.tones {
-            parts.push(plural(b.tone_images.len(), "user tone"));
+            parts.push(trn(b.tone_images.len(), "{n} user tone", "{n} user tones"));
         }
         if !b.want.is_empty() {
-            parts.push(plural(scenes.len(), "user scene"));
+            parts.push(trn(scenes.len(), "{n} user scene", "{n} user scenes"));
         }
         let mut problems = Vec::new();
         if b.system && b.system_image.is_none() {
-            problems.push("the System settings couldn't be read".to_string());
+            problems.push(tr("the System settings couldn't be read").to_string());
         }
         if let Some(why) = &b.tone_note {
-            problems.push(format!("no tones were read: {why}"));
+            problems.push(tr!("no tones were read: {why}", why));
         }
         if let Some((slot, why)) = b.tone_failed.first() {
-            problems.push(format!(
-                "{} couldn't be read (first: user tone {}, {why})",
-                plural(b.tone_failed.len(), "tone"),
-                slot + 1
+            problems.push(tr!(
+                "{tones} couldn't be read (first: user tone {n}, {why})",
+                tones = trn(b.tone_failed.len(), "{n} tone", "{n} tones"),
+                n = slot + 1,
+                why
             ));
         }
         if let Some(n) = b.gave_up.first() {
-            problems.push(format!(
-                "{} couldn't be read completely (first: {:03})",
-                plural(b.gave_up.len(), "scene"),
-                n + 1
+            problems.push(tr!(
+                "{scenes} couldn't be read completely (first: {num})",
+                scenes = trn(b.gave_up.len(), "{n} scene", "{n} scenes"),
+                num = format!("{:03}", n + 1)
             ));
         }
         match std::fs::write(&b.path, bytes) {
-            Ok(()) if problems.is_empty() => self.tell(format!(
-                "Backed up {} to {} in {}:{:02}",
-                join_and(&parts),
-                b.path.display(),
-                secs / 60,
-                secs % 60
+            Ok(()) if problems.is_empty() => self.tell(tr!(
+                "Backed up {what} to {path} in {time}",
+                what = join_and(&parts),
+                path = b.path.display(),
+                time = format!("{}:{:02}", secs / 60, secs % 60)
             )),
-            Ok(()) => self.warn(format!(
-                "Backed up to {}, but {}",
-                b.path.display(),
-                problems.join("; ")
+            Ok(()) => self.warn(tr!(
+                "Backed up to {path}, but {problems}",
+                path = b.path.display(),
+                problems = problems.join("; ")
             )),
-            Err(e) => self.warn(format!("Couldn't write {}: {e}", b.path.display())),
+            Err(e) => self.warn(tr!(
+                "Couldn't write {path}: {e}",
+                path = b.path.display(),
+                e
+            )),
         }
     }
 
     /// A tone backup for ZENOLOGY: write the tones read as a `.bin` bank.
     fn finish_zenology(&mut self, b: Backup) {
         if let Some(why) = &b.tone_note {
-            return self.warn(format!("No tones were exported: {why}"));
+            return self.warn(tr!("No tones were exported: {why}", why));
         }
         if b.tone_images.is_empty() {
-            return self.warn("No tones were exported: none could be read.");
+            return self.warn(tr("No tones were exported: none could be read."));
         }
         let tones: Vec<&Image> = b.tone_images.iter().map(|(_, t)| t).collect();
         let n = tones.len();
-        let mut msg = format!(
-            "Exported {} for ZENOLOGY to {}",
-            plural(n, "user tone"),
-            b.path.display()
-        );
-        if let Some((slot, why)) = b.tone_failed.first() {
-            msg += &format!(
-                ", but {} couldn't be read (first: user tone {}, {why})",
-                plural(b.tone_failed.len(), "tone"),
-                slot + 1
-            );
-        }
+        let tones_n = trn(n, "{n} user tone", "{n} user tones");
+        let msg = match b.tone_failed.first() {
+            None => tr!(
+                "Exported {tones} for ZENOLOGY to {path}",
+                tones = tones_n,
+                path = b.path.display()
+            ),
+            Some((slot, why)) => tr!(
+                "Exported {tones} for ZENOLOGY to {path}, but {failed} couldn't be read (first: user tone {n}, {why})",
+                tones = tones_n,
+                path = b.path.display(),
+                failed = trn(b.tone_failed.len(), "{n} tone", "{n} tones"),
+                n = slot + 1,
+                why
+            ),
+        };
         let ok = b.tone_failed.is_empty();
         if self.write_file(&b.path, &svz::write_bank(&tones), msg.clone()) && !ok {
             self.warn(msg);
@@ -2144,12 +2179,12 @@ impl Editor {
             .take(svz::BANK_TONES)
             .collect();
         if tones.is_empty() {
-            return self.warn("There are no complete tones to export.");
+            return self.warn(tr("There are no complete tones to export."));
         }
-        let msg = format!(
-            "Exported {} for ZENOLOGY to {}",
-            plural(tones.len(), "user tone"),
-            path.display()
+        let msg = tr!(
+            "Exported {tones} for ZENOLOGY to {path}",
+            tones = trn(tones.len(), "{n} user tone", "{n} user tones"),
+            path = path.display()
         );
         self.write_file(path, &svz::write_bank(&tones), msg);
     }
@@ -2163,16 +2198,11 @@ impl Editor {
                 true
             }
             Err(e) => {
-                self.warn(format!("Couldn't write {}: {e}", path.display()));
+                self.warn(tr!("Couldn't write {path}: {e}", path = path.display(), e));
                 false
             }
         }
     }
-}
-
-/// "1 tone", "2 tones".
-fn plural(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Estimated time left once `min` items are done.
@@ -2184,12 +2214,17 @@ fn eta(started: Instant, (done, total): (usize, usize), min: usize) -> Option<Du
     })
 }
 
-/// "a", "a and b", "a, b and c".
+/// "a", "a and b", "a, b and c" (in the interface's language).
 fn join_and(parts: &[String]) -> String {
     match parts {
         [] => String::new(),
         [a] => a.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [first, rest @ .., last] => {
+            let list = rest
+                .iter()
+                .fold(first.clone(), |a, b| tr!("{a}, {b}", a, b));
+            tr!("{a} and {b}", a = list, b = last)
+        }
     }
 }
 

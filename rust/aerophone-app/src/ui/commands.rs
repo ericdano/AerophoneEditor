@@ -4,6 +4,7 @@
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
 use super::{App, Tab};
+use crate::i18n::{mark, tr};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThemeChoice {
@@ -14,9 +15,9 @@ pub enum ThemeChoice {
 
 impl ThemeChoice {
     pub const ALL: [(ThemeChoice, &'static str); 3] = [
-        (ThemeChoice::System, "Match System"),
-        (ThemeChoice::Light, "Light"),
-        (ThemeChoice::Dark, "Dark"),
+        (ThemeChoice::System, mark("Match System")),
+        (ThemeChoice::Light, mark("Light")),
+        (ThemeChoice::Dark, mark("Dark")),
     ];
 
     pub fn key(self) -> &'static str {
@@ -77,14 +78,15 @@ pub enum Command {
     CheckUpdates,
 }
 
+/// Tab labels are English; show them with `tr`.
 pub const TABS: [(Tab, &str, Key); 7] = [
-    (Tab::Live, "Live", Key::Num1),
-    (Tab::Scene, "Scene", Key::Num2),
-    (Tab::Part, "Parts", Key::Num3),
-    (Tab::Effects, "Effects", Key::Num4),
-    (Tab::Controllers, "Controllers", Key::Num5),
-    (Tab::Tone, "Tone", Key::Num6),
-    (Tab::System, "System", Key::Num7),
+    (Tab::Live, mark("Live"), Key::Num1),
+    (Tab::Scene, mark("Scene"), Key::Num2),
+    (Tab::Part, mark("Parts"), Key::Num3),
+    (Tab::Effects, mark("Effects"), Key::Num4),
+    (Tab::Controllers, mark("Controllers"), Key::Num5),
+    (Tab::Tone, mark("Tone"), Key::Num6),
+    (Tab::System, mark("System"), Key::Num7),
 ];
 
 /// Keyboard shortcuts (⌘ on macOS, Ctrl elsewhere). On macOS the menu bar
@@ -249,54 +251,69 @@ impl App {
         let entries: [(bool, &str, Option<String>, Command); 16] = [
             (
                 s.loaded,
-                "Save to User Scene…",
+                tr("Save to User Scene…"),
                 key("S"),
                 Command::SaveScene,
             ),
-            (s.online, "Import Scene…", key("O"), Command::Import),
-            (s.loaded, "Export Scene…", key("E"), Command::Export),
-            (s.online && !s.backing_up, "Back Up…", None, Command::Backup),
+            (s.online, tr("Import Scene…"), key("O"), Command::Import),
+            (s.loaded, tr("Export Scene…"), key("E"), Command::Export),
             (
                 s.online && !s.backing_up,
-                "Restore Backup…",
+                tr("Back Up…"),
+                None,
+                Command::Backup,
+            ),
+            (
+                s.online && !s.backing_up,
+                tr("Restore Backup…"),
                 None,
                 Command::Restore,
             ),
-            (true, "Import Setlist…", None, Command::ImportSetlist),
-            (s.setlist, "Export Setlist…", None, Command::ExportSetlist),
+            (true, tr("Import Setlist…"), None, Command::ImportSetlist),
+            (
+                s.setlist,
+                tr("Export Setlist…"),
+                None,
+                Command::ExportSetlist,
+            ),
             (
                 s.online && !s.backing_up,
-                "Export Tones to ZENOLOGY…",
+                tr("Export Tones to ZENOLOGY…"),
                 None,
                 Command::ExportZenology,
             ),
             (
                 true,
-                "Convert Backup Tones to ZENOLOGY…",
+                tr("Convert Backup Tones to ZENOLOGY…"),
                 None,
                 Command::ConvertZenology,
             ),
-            (s.can_undo, "Undo", key("Z"), Command::Undo),
-            (s.can_redo, "Redo", key("Y"), Command::Redo),
+            (s.can_undo, tr("Undo"), key("Z"), Command::Undo),
+            (s.can_redo, tr("Redo"), key("Y"), Command::Redo),
             (
                 s.can_compare,
                 if s.comparing {
-                    "Back to Your Edits (A)"
+                    tr("Back to Your Edits (A)")
                 } else {
-                    "Compare with Original"
+                    tr("Compare with Original")
                 },
                 key("B"),
                 Command::Compare,
             ),
             (
                 s.loaded && !s.comparing,
-                "Use Current as Original",
+                tr("Use Current as Original"),
                 None,
                 Command::CompareSnapshot,
             ),
-            (s.loaded, "Previous Scene", key("["), Command::PrevScene),
-            (s.loaded, "Next Scene", key("]"), Command::NextScene),
-            (s.online, "Reload from Aerophone", key("R"), Command::Reload),
+            (s.loaded, tr("Previous Scene"), key("["), Command::PrevScene),
+            (s.loaded, tr("Next Scene"), key("]"), Command::NextScene),
+            (
+                s.online,
+                tr("Reload from Aerophone"),
+                key("R"),
+                Command::Reload,
+            ),
         ];
         for (i, (enabled, text, short, c)) in entries.into_iter().enumerate() {
             if [5, 7, 9, 11, 13].contains(&i) {
@@ -307,35 +324,39 @@ impl App {
             }
         }
         ui.separator();
-        ui.menu_button("Appearance", |ui| {
+        ui.menu_button(tr("Appearance"), |ui| {
             for (t, label) in ThemeChoice::ALL {
-                if ui.radio(s.theme == t, label).clicked() {
+                if ui.radio(s.theme == t, tr(label)).clicked() {
                     run = Some(Command::Theme(t));
                     ui.close();
                 }
             }
         });
-        if item(ui, true, "Preferences…", key(",")) {
+        if item(ui, true, tr("Preferences…"), key(",")) {
             run = Some(Command::Preferences);
         }
-        let connect = if s.online { "Reconnect" } else { "Connect" };
+        let connect = if s.online {
+            tr("Reconnect")
+        } else {
+            tr("Connect")
+        };
         if item(ui, true, connect, None) {
             run = Some(Command::Reconnect);
         }
-        if item(ui, s.online, "Disconnect", None) {
+        if item(ui, s.online, tr("Disconnect"), None) {
             run = Some(Command::Disconnect);
         }
-        if item(ui, true, "Demo Mode", None) {
+        if item(ui, true, tr("Demo Mode"), None) {
             run = Some(Command::Demo);
         }
         ui.separator();
-        if item(ui, true, "Roland AE-30 Manuals", None) {
+        if item(ui, true, tr("Roland AE-30 Manuals"), None) {
             run = Some(Command::RolandSupport);
         }
-        if crate::update::SUPPORTED && item(ui, true, "Check for Updates…", None) {
+        if crate::update::SUPPORTED && item(ui, true, tr("Check for Updates…"), None) {
             run = Some(Command::CheckUpdates);
         }
-        if item(ui, true, "About", None) {
+        if item(ui, true, tr("About"), None) {
             run = Some(Command::About);
         }
         if let Some(c) = run {

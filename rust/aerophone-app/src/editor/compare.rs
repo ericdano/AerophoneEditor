@@ -22,6 +22,7 @@ use aerophone_core::image::Image;
 use aerophone_core::sysex::Addr;
 
 use super::{Editor, Target, SETTLE, TAG_SCENE, TAG_TONE};
+use crate::i18n::tr;
 
 /// A scene and its parts' tones (None: not loaded, e.g. not a ZEN-Core
 /// tone, or not read yet).
@@ -143,37 +144,37 @@ impl Editor {
     /// Flip between A (the edits) and B (the original).
     pub fn compare_toggle(&mut self) {
         if self.part1_busy() || self.restore.is_some() {
-            return self.warn("Wait for the backup or restore to finish first.");
+            return self.warn(tr("Wait for the backup or restore to finish first."));
         }
         if self.compare_busy() {
-            return self.warn("Wait a moment: the scene is still loading.");
+            return self.warn(tr("Wait a moment: the scene is still loading."));
         }
         if let Some(a) = self.compare.edited.take() {
             self.compare_send(&a);
-            return self.tell("A: your edits");
+            return self.tell(tr("A: your edits"));
         }
         let Some(b) = self.compare.original.clone() else {
-            return self.warn("Nothing to compare with yet.");
+            return self.warn(tr("Nothing to compare with yet."));
         };
         if !self.differs(&b) {
-            return self.tell("No changes to compare.");
+            return self.tell(tr("No changes to compare."));
         }
         let a = self.snapshot();
         self.compare_send(&b);
         self.compare.edited = Some(a);
-        self.tell("B: the original. Switch back to A to go on editing.");
+        self.tell(tr("B: the original. Switch back to A to go on editing."));
     }
 
     /// Make what plays now the original (B).
     pub fn compare_snapshot(&mut self) {
         if self.comparing() {
-            return self.warn("Switch back to A first.");
+            return self.warn(tr("Switch back to A first."));
         }
         if !self.scene.is_loaded() || self.compare_busy() {
-            return self.warn("Wait for the scene to finish loading.");
+            return self.warn(tr("Wait for the scene to finish loading."));
         }
         self.compare.original = Some(self.snapshot());
-        self.tell("Compare point set: B is now the scene as it is.");
+        self.tell(tr("Compare point set: B is now the scene as it is."));
     }
 
     /// Put `to` on the instrument (and in the local copies).
@@ -302,7 +303,7 @@ impl Editor {
     pub(super) fn compare_refuses(&mut self, t: Option<Target>) -> bool {
         let refuse = self.comparing() && t != Some(Target::System);
         if refuse {
-            self.warn("Showing the original (B): switch back to A to edit.");
+            self.warn(tr("Showing the original (B): switch back to A to edit."));
         }
         refuse
     }

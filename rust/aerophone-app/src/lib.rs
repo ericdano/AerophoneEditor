@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod control;
 pub mod editor;
+pub mod i18n;
 pub mod midi;
 pub mod paths;
 pub mod ui;

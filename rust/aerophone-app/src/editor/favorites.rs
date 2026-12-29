@@ -164,7 +164,7 @@ impl Favorites {
             let _ = std::fs::create_dir_all(dir);
         }
         std::fs::write(path, self.to_text())
-            .map_err(|e| format!("Couldn't save the favorites: {e}"))
+            .map_err(|e| crate::tr!("Couldn't save the favorites: {e}", e))
     }
 
     /// The mark on `item` of `model`, which (for a user slot) now holds

@@ -258,12 +258,18 @@ pub fn dial(
             ],
             Stroke::new(2.0 * scale, pal.text),
         );
-        r.on_hover_text(format!(
-            "{label}: {}  (drag, scroll; Shift for fine)",
-            show(s)
+        r.on_hover_text(crate::tr!(
+            "{label}: {value}  (drag, scroll; Shift for fine)",
+            label,
+            value = show(s)
         ));
     }
-    ui.label(RichText::new(label).size(10.5 * scale).color(pal.weak));
+    // One line: Japanese would otherwise break a word between any two
+    // characters under a narrow knob.
+    ui.add(
+        egui::Label::new(RichText::new(label).size(10.5 * scale).color(pal.weak))
+            .wrap_mode(egui::TextWrapMode::Extend),
+    );
     ui.label(RichText::new(shown.map_or("–".into(), show)).size(11.5 * scale));
     new
 }
@@ -287,7 +293,11 @@ pub fn fader(ui: &mut Ui, ed: &mut Editor, t: Target, block: &str, p: &'static P
 }
 
 /// A segmented choice (like tabs) between a few options.
-pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+pub fn segmented<T: PartialEq + Copy, S: AsRef<str>>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, S)],
+) -> bool {
     let p = palette(ui);
     let mut changed = false;
     egui::Frame::new()
@@ -300,11 +310,11 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
                 for (v, label) in options {
                     let selected = *value == *v;
                     let text = if selected {
-                        RichText::new(*label)
+                        RichText::new(label.as_ref())
                             .color(p.on_accent)
                             .family(theme::semibold())
                     } else {
-                        RichText::new(*label)
+                        RichText::new(label.as_ref())
                     };
                     let b = egui::Button::new(text)
                         .fill(if selected {
@@ -423,7 +433,7 @@ pub fn envelope(ui: &mut Ui, ed: &mut Editor, t: Target, block: &str, env: Env) 
     painter.text(
         pos2(xs[3] + gap / 2.0, inner.top()),
         Align2::CENTER_TOP,
-        "sustain",
+        crate::i18n::tr("sustain"),
         FontId::proportional(10.0),
         pal.weak,
     );

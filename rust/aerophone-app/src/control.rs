@@ -9,6 +9,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::i18n::mark;
+
 /// What a pedal, key or MIDI message can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -31,12 +33,13 @@ impl Action {
         self as usize
     }
 
+    /// English (logs); show it with `tr`.
     pub fn label(self) -> &'static str {
         match self {
-            Action::NextEntry => "Next setlist entry",
-            Action::PrevEntry => "Previous setlist entry",
-            Action::NextScene => "Next scene",
-            Action::PrevScene => "Previous scene",
+            Action::NextEntry => mark("Next setlist entry"),
+            Action::PrevEntry => mark("Previous setlist entry"),
+            Action::NextScene => mark("Next scene"),
+            Action::PrevScene => mark("Previous scene"),
         }
     }
 
@@ -258,7 +261,7 @@ impl ControlPort {
         let listed = crate::midi::list_ports().is_ok_and(|(ins, _)| ins.iter().any(|l| l == label));
         if !listed {
             self.port = None;
-            self.error = Some("not connected".into());
+            self.error = Some(crate::i18n::tr("not connected").into());
             return;
         }
         if self.port.is_none() {

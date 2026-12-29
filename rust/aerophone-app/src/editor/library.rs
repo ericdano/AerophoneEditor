@@ -25,6 +25,9 @@ use aerophone_core::image::{Area, Block, Image};
 use aerophone_core::session::{SERIAL_READ, USER_TONES};
 use aerophone_core::sysex::{Addr, Model};
 
+use crate::i18n::tr;
+use crate::tr;
+
 use super::{ae30_only, corrected_by_unit, differences, first_difference, Editor, TAG_LIB};
 
 /// How long the unit gets to load a tone chosen for Part 1 before it is read.
@@ -276,13 +279,11 @@ impl Editor {
         }
         let note = match (from, this) {
             (Some(Model::Ae30), Some(Model::Ae20)) => Some(
-                "the System settings came from an AE-30; the AE-20 has no Thumb Pad or Motion \
-                 controller, so those were left out"
+                tr("the System settings came from an AE-30; the AE-20 has no Thumb Pad or Motion controller, so those were left out")
                     .to_string(),
             ),
             (Some(Model::Ae20), Some(Model::Ae30)) => Some(
-                "the System settings came from an AE-20; the Thumb Pad and Motion settings were \
-                 kept as they were"
+                tr("the System settings came from an AE-20; the Thumb Pad and Motion settings were kept as they were")
                     .to_string(),
             ),
             _ => None,
@@ -512,7 +513,7 @@ impl Editor {
                 return self.tone_begin(now);
             }
             // Without Part 1's tone it couldn't be put back: don't start.
-            j.not_started = Some("Part 1's tone couldn't be read".into());
+            j.not_started = Some(tr("Part 1's tone couldn't be read").into());
             j.saved = None;
             j.step = Step::Finished;
             return self.tone_job_done();
@@ -530,7 +531,7 @@ impl Editor {
                     .filter(|n| names_known && !n.is_empty());
                 let got = img.scene_name().unwrap_or_default();
                 if !img.is_loaded() {
-                    j.failed.push((slot, "not read completely".into()));
+                    j.failed.push((slot, tr("not read completely").into()));
                 } else if want.as_ref().is_some_and(|w| *w != got.trim()) {
                     if j.tries < 2 {
                         // The unit may not have loaded it yet: read again later.
@@ -540,7 +541,11 @@ impl Editor {
                     }
                     j.failed.push((
                         slot,
-                        format!("read \"{got}\" instead of \"{}\"", want.unwrap()),
+                        tr!(
+                            "read \"{got}\" instead of \"{want}\"",
+                            got,
+                            want = want.unwrap()
+                        ),
                     ));
                 } else {
                     j.got.push((slot, img));
