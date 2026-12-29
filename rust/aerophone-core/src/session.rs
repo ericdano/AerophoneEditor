@@ -294,6 +294,15 @@ impl Session {
         }
     }
 
+    /// Make the DT1s queued so far final: later merged writes go after
+    /// them instead of replacing one of them in place (which would send
+    /// the newer value before writes queued in between, e.g. an A/B flip).
+    pub fn seal(&mut self) {
+        for q in &mut self.out {
+            q.key = None;
+        }
+    }
+
     /// Switch the instrument to a scene (Setup block).
     pub fn select_scene(&mut self, msb: u8, lsb: u8, pc: u8) {
         self.write(addr(0x00, 0x10, 0x00, 0x00), &[msb, lsb, pc], true);

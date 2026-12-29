@@ -158,6 +158,11 @@ impl Sim {
         self.load_temp_scene();
     }
 
+    /// A copy of what the simulated unit holds in `area` (for tests).
+    pub fn peek(&mut self, area: Area) -> Image {
+        self.image(area).clone()
+    }
+
     /// The replies to one message the editor sent.
     pub fn handle(&mut self, msg: &[u8]) -> Vec<Vec<u8>> {
         if matches!(msg, [0xF0, 0x7E, _, 0x06, 0x01, 0xF7]) {

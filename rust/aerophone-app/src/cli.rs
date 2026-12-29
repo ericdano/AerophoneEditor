@@ -36,6 +36,10 @@ USAGE:
   aerophoneeditor library-test [FILE.syx]       demo mode: back up tones + System, change them,
                                          restore, check (no instrument needed)
   aerophoneeditor stream-test                   time reading one scene with a single request
+  aerophoneeditor compare-test                  A/B compare on the Temporary Scene: change the
+                                         reverb level, flip to the original and back,
+                                         read each back from the unit, then put the
+                                         level back (nothing stored; AE30_DEMO=1: simulator)
   aerophoneeditor tone-dump [PART]              every parameter of a part's Temporary Tone
                                          (block, offset, name, value; tab-separated)
   aerophoneeditor tone-export PART FILE.svz     save a part's tone as a ZEN-Core .svz file
@@ -63,6 +67,7 @@ pub fn run(cmd: &str, args: &[String], port: Option<&str>) -> Result<(), String>
         "backup" => backup(port, args),
         "stream-test" => stream_test(&hints, args),
         "editor-test" => editor_test(port),
+        "compare-test" => compare_test(port),
         "library-test" => library_test(args.first()),
         "edit-test" => edit_test(&hints),
         "playlist-test" => playlist_test(port, args),
@@ -485,6 +490,98 @@ fn editor_test(port: Option<&str>) -> Result<(), String> {
         ed.preset_names.len()
     );
     Ok(())
+}
+
+/// A/B compare against the unit (or the simulator with `AE30_DEMO`): edit
+/// the Temporary Scene's reverb level, flip to B and back, reading the
+/// level back from the unit each time, then undo the edit. Nothing is
+/// stored.
+fn compare_test(port: Option<&str>) -> Result<(), String> {
+    use crate::editor::{Conn, Editor, Playlist, Target};
+    let mut ed = Editor::new();
+    ed.playlist = Playlist::default(); // not the saved one
+    connect_editor(&mut ed, port);
+    let run = |ed: &mut Editor, what: &str, done: &dyn Fn(&Editor) -> bool| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(60) {
+            let wait = ed.tick().unwrap_or(Duration::from_millis(5));
+            std::thread::sleep(wait.min(Duration::from_millis(5)));
+            if let Conn::Failed(e) = &ed.conn {
+                return Err(e.clone());
+            }
+            if done(ed) {
+                println!("  {what}: {:.2}s", t.elapsed().as_secs_f32());
+                return Ok(());
+            }
+        }
+        Err(format!("timed out: {what}"))
+    };
+    let idle = |ed: &Editor| {
+        ed.is_online() && !ed.is_loading() && ed.session.is_idle() && ed.scene.is_loaded()
+    };
+    run(&mut ed, "loaded", &idle)?;
+    println!("{:?} \"{}\"", ed.current_scene(), ed.scene_name());
+    let rev = data().table("Perf_rev").at(2).unwrap();
+    let block = ed.scene.block("Perf_rev").unwrap();
+    // RQ1s must ask for whole blocks.
+    let (start, size) = (block.addr, block.data.len() as u32);
+    let at = aerophone_core::sysex::Addr(block.addr.0 + rev.off);
+    // Read the level from the unit: overwrite the local copy with a value
+    // neither side has, then let the reply put the unit's value there.
+    let read_back = |ed: &mut Editor, what: &str, not: &[i32]| -> Result<i32, String> {
+        let junk = (0..).find(|v| !not.contains(v)).unwrap_or(0);
+        ed.scene.apply(at, &rev.encode(junk));
+        ed.session.read(999, start, size);
+        run(ed, what, &|ed: &Editor| ed.session.is_idle())?;
+        // The reply's events are handled on the next tick.
+        ed.tick();
+        ed.value(Target::Scene, "Perf_rev", rev)
+            .ok_or_else(|| "no value".to_string())
+    };
+    let shown = ed.value(Target::Scene, "Perf_rev", rev).unwrap_or(0);
+    let before = read_back(&mut ed, "read the level", &[shown])?;
+    let want = if before < 100 {
+        before + 20
+    } else {
+        before - 20
+    };
+    println!("reverb level {before} -> {want} (A)");
+    ed.set(Target::Scene, "Perf_rev", rev, want);
+    run(&mut ed, "sent", &idle)?;
+    let mut ok = read_back(&mut ed, "read A", &[before, want])? == want;
+    ed.compare_toggle();
+    if !ed.comparing() {
+        return Err(format!("didn't switch to B: {:?}", ed.status));
+    }
+    run(&mut ed, "flipped to B", &idle)?;
+    let b = read_back(&mut ed, "read B", &[before, want])?;
+    println!("B: unit has {b} (want {before})");
+    ok &= b == before;
+    ed.compare_toggle();
+    if ed.comparing() {
+        return Err(format!("didn't switch back to A: {:?}", ed.status));
+    }
+    run(&mut ed, "flipped to A", &idle)?;
+    let a = read_back(&mut ed, "read A again", &[before, want])?;
+    println!("A: unit has {a} (want {want})");
+    ok &= a == want && !ed.comparing();
+    // Put it back.
+    while !ed.undo.is_empty() {
+        ed.undo();
+    }
+    run(&mut ed, "undone", &idle)?;
+    let end = read_back(&mut ed, "read the level again", &[before, want])?;
+    println!(
+        "put back: unit has {end} (was {before}); A/B shown: {}",
+        ed.can_compare()
+    );
+    ok &= end == before && !ed.can_compare();
+    if ok {
+        println!("OK");
+        Ok(())
+    } else {
+        Err("A/B compare check failed".into())
+    }
 }
 
 /// Live playlist check on the AE-30. Writes only to U12-50, and only if it

@@ -35,11 +35,13 @@ Copyright © 2027 Eric Dannewitz. If you find it useful, you can [buy me a coffe
 
 - **Library:**
   - searchable user and preset scene lists
+  - **favorites and tags:** star scenes and tones (user and preset) and give them tags from their right-click (long-press) menu, then show only favorites (★) or one tag in the scene list and the tone picker; search finds tags too. Kept separately for the AE-20 and the AE-30
   - saving to a user scene or user tone
   - import and export of `.syx` scene files
   - import of ZENOLOGY tones (`.svz` and `.bin`) and export as `.svz`; Save Tone… stores an imported tone in a user tone
   - **Export Tones to ZENOLOGY…:** up to 128 user tones in one ZENOLOGY tone bank (`.bin`), read from the instrument or (**Convert Backup Tones to ZENOLOGY…**) taken from a backup file without it
   - a backup of user scenes, user tones and System settings to a single `.syx` file, and restoring any of them with every scene, tone and setting read back and checked (user tones are read and checked through Part 1, which is put back as it was afterwards)
+- **A/B compare:** while you edit, the **A | B** switch in the top bar (or **Compare with Original**, ⌘B) flips the instrument between your edits (A) and the scene as loaded or last saved (B), sending only what differs. Editing waits until you switch back to A; **Use Current as Original** sets a new compare point.
 - **Live feedback:** breath and pitch bend meters, the playing note, and edits made on the AE-30's panel appear in the editor.
 - **Mac and Windows:** a native menu bar and unified title bar on macOS, and a menu in the window on Windows. Preferences cover theme, accent colour, corners, interface size and knob speed.
 

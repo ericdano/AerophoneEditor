@@ -20,8 +20,11 @@ use aerophone_core::syx;
 
 use crate::midi::{self, Link, Waker};
 
+mod compare;
+mod favorites;
 mod library;
 mod playlist;
+pub use favorites::{parse_tags, Favorites, Item, Mark};
 pub use library::{SystemJob, ToneJob};
 pub use playlist::{Entry, Playlist};
 
@@ -356,6 +359,10 @@ pub struct Editor {
     pub playlist: Playlist,
     /// While in demo mode: the real setlists and cached preset names.
     saved_playlist: Option<Playlist>,
+    /// Favorites and tags of scenes and tones.
+    pub favorites: Favorites,
+    /// While in demo mode: the real favorites (the demo's aren't saved).
+    saved_favorites: Option<Favorites>,
     /// Port checks in a row that didn't find the link's ports.
     port_misses: u8,
     saved_presets: Option<Vec<SceneName>>,
@@ -367,6 +374,10 @@ pub struct Editor {
     /// Serial links: read the scene names once the scene (and so its tone
     /// reads) has loaded.
     names_after_scene: bool,
+    /// When the user tone names were last asked for.
+    tone_list_asked: Option<Instant>,
+    /// A/B compare (see `compare`).
+    compare: compare::Compare,
 }
 
 impl Default for Editor {
@@ -404,6 +415,8 @@ impl Editor {
             last_rx: None,
             playlist: Playlist::load(),
             saved_playlist: None,
+            favorites: Favorites::load(),
+            saved_favorites: None,
             port_misses: 0,
             saved_presets: None,
             pending: HashMap::new(),
@@ -412,6 +425,8 @@ impl Editor {
             current: None,
             loading_names: false,
             names_after_scene: false,
+            tone_list_asked: None,
+            compare: compare::Compare::default(),
         }
     }
 
@@ -476,6 +491,20 @@ impl Editor {
             })
             .collect();
         self.saved_playlist = Some(std::mem::replace(&mut self.playlist, demo));
+        // A few marks to show what they do (in memory only).
+        let mut demo_marks = Favorites::default();
+        for (item, star, tags) in [
+            (Item::UserScene(0), true, "sax, ballad"),
+            (Item::UserScene(4), true, "lead"),
+            (Item::UserScene(6), false, "ballad"),
+            (Item::PresetTone(71, 72, 0), true, ""),
+        ] {
+            let _ = demo_marks.set_tags("AE-30", item, "", tags);
+            if star {
+                let _ = demo_marks.toggle_star("AE-30", item, "");
+            }
+        }
+        self.saved_favorites = Some(std::mem::replace(&mut self.favorites, demo_marks));
         self.saved_presets = Some(std::mem::take(&mut self.preset_names));
         self.conn = Conn::Connecting;
         self.session.identify();
@@ -490,9 +519,14 @@ impl Editor {
 
     pub fn disconnect(&mut self) {
         self.port_misses = 0;
+        self.tone_list_asked = None;
+        self.compare_clear();
         self.names_after_scene = false;
         if let Some(p) = self.saved_playlist.take() {
             self.playlist = p;
+        }
+        if let Some(f) = self.saved_favorites.take() {
+            self.favorites = f;
         }
         if let Some(p) = self.saved_presets.take() {
             // Leaving demo mode: forget the simulated unit's names.
@@ -637,6 +671,9 @@ impl Editor {
         if let Some(d) = self.playlist_tick(now) {
             wake = Some(wake.map_or(d, |w| w.min(d)));
         }
+        if let Some(d) = self.compare_tick(now) {
+            wake = Some(wake.map_or(d, |w| w.min(d)));
+        }
         for t in self
             .tone_reload
             .iter()
@@ -730,10 +767,14 @@ impl Editor {
             }
             Event::SceneNames { user, bank, scenes } => {
                 if user {
+                    let model = self.device_name();
                     for s in scenes {
                         let n = usize::from(s.lsb) * 50 + usize::from(s.pc);
                         if let Some(slot) = self.user_names.get_mut(n) {
                             slot.clone_from(&s.name);
+                            // A mark on a slot that now holds another scene goes.
+                            self.favorites
+                                .slot_named(model, Item::UserScene(n as u16), &s.name);
                         }
                     }
                 } else {
@@ -749,7 +790,14 @@ impl Editor {
                     self.loading_names = false;
                 }
             }
-            Event::UserToneNames(names) => self.user_tones = Some(names),
+            Event::UserToneNames(names) => {
+                let model = self.device_name();
+                for (i, n) in names.iter().enumerate() {
+                    self.favorites
+                        .slot_named(model, Item::UserTone(i as u16), n);
+                }
+                self.user_tones = Some(names);
+            }
         }
     }
 
@@ -773,6 +821,7 @@ impl Editor {
                 // The scene was changed on the instrument (or by us).
                 self.current = after;
                 self.scene_reload = Some(now + SETTLE);
+                self.compare_clear();
             }
         }
         let tone_before: Vec<_> = (1..=4).map(|p| self.part_tone(p)).collect();
@@ -860,6 +909,8 @@ impl Editor {
                 self.dirty = false;
                 self.undo.clear();
                 self.redo.clear();
+                let scene = self.scene.clone();
+                self.compare_loaded(&scene);
                 for p in 1..=4 {
                     self.load_tone(p);
                 }
@@ -867,6 +918,9 @@ impl Editor {
                     self.load_names();
                 }
                 self.playlist_loaded();
+            }
+            t if (TAG_TONE + 1..=TAG_TONE + 4).contains(&t) => {
+                self.compare_tone_loaded((t - TAG_TONE) as u8);
             }
             _ => {}
         }
@@ -888,6 +942,7 @@ impl Editor {
     pub fn load_scene(&mut self) {
         // Keep edits made to a playlist entry before they're replaced.
         self.playlist_capture(false);
+        self.compare_clear();
         self.stream(TAG_SCENE);
         for t in &mut self.tones {
             t.invalidate();
@@ -943,6 +998,14 @@ impl Editor {
     }
 
     pub fn load_user_tones(&mut self) {
+        // Asked already (callers may ask every frame until the names come).
+        if self
+            .tone_list_asked
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(10))
+        {
+            return;
+        }
+        self.tone_list_asked = Some(Instant::now());
         if self.session.serial {
             // The unit sends all 512 names in one burst, which stops a
             // serial link from receiving; go by slot number instead.
@@ -963,6 +1026,39 @@ impl Editor {
              happening, switch it off and on, or connect it by USB)"
                 .into(),
         );
+    }
+
+    /// Favorites and tags are kept per model.
+    pub fn fav_model(&self) -> &'static str {
+        self.device_name()
+    }
+
+    /// The favorite/tags mark on `item`, which holds `name` (user slots).
+    pub fn mark(&self, item: Item, name: &str) -> Option<&Mark> {
+        self.favorites.get(self.fav_model(), item, name)
+    }
+
+    pub fn toggle_favorite(&mut self, item: Item, name: &str) {
+        let model = self.fav_model();
+        if let Err(e) = self.favorites.toggle_star(model, item, name) {
+            self.warn(e);
+        }
+    }
+
+    /// Set `item`'s tags from comma-separated text.
+    pub fn set_tags(&mut self, item: Item, name: &str, text: &str) {
+        let model = self.fav_model();
+        if let Err(e) = self.favorites.set_tags(model, item, name, text) {
+            self.warn(e);
+        }
+    }
+
+    /// A user scene slot now holds `name` (a mark on it goes if that's
+    /// another scene; see `favorites`).
+    fn set_user_name(&mut self, n: u16, name: String) {
+        let model = self.device_name();
+        self.favorites.slot_named(model, Item::UserScene(n), &name);
+        self.user_names[usize::from(n)] = name;
     }
 
     // ---- reading values ----------------------------------------------------
@@ -1079,7 +1175,7 @@ impl Editor {
 
     /// Change a parameter: locally, on the instrument, and in the undo list.
     pub fn set(&mut self, t: Target, block: &str, p: &Param, value: i32) {
-        if self.part1_locked(t, block) {
+        if self.compare_refuses(Some(t)) || self.part1_locked(t, block) {
             return;
         }
         let img = self.image_of(t);
@@ -1099,7 +1195,7 @@ impl Editor {
 
     /// Write raw bytes into a block (names, tone selection).
     pub fn set_bytes(&mut self, t: Target, block: &str, off: u32, bytes: &[u8], label: &str) {
-        if self.part1_locked(t, block) {
+        if self.compare_refuses(Some(t)) || self.part1_locked(t, block) {
             return;
         }
         let img = self.image_of(t);
@@ -1137,6 +1233,9 @@ impl Editor {
 
     /// Point a part at another tone.
     pub fn choose_tone(&mut self, part: u8, msb: u8, lsb: u8, pc: u8) {
+        if self.compare_refuses(None) {
+            return;
+        }
         self.set_bytes(
             Target::Scene,
             &format!("Perf_part_{part}"),
@@ -1156,6 +1255,9 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
+        if !self.undo.is_empty() && self.compare_refuses(None) {
+            return;
+        }
         if let Some(e) = self.undo.pop() {
             let old = e.old.clone();
             self.apply_edit(&e, &old);
@@ -1165,6 +1267,9 @@ impl Editor {
     }
 
     pub fn redo(&mut self) {
+        if !self.redo.is_empty() && self.compare_refuses(None) {
+            return;
+        }
         if let Some(e) = self.redo.pop() {
             let new = e.new.clone();
             self.apply_edit(&e, &new);
@@ -1179,6 +1284,7 @@ impl Editor {
         if self.part1_busy() || self.restore.is_some() {
             return self.warn("Wait for the backup or restore to finish first.");
         }
+        self.compare_clear();
         self.session.select_scene(msb, lsb, pc);
         // Reflect it locally; the reload follows from the Setup change.
         let before = self.current_scene();
@@ -1219,11 +1325,22 @@ impl Editor {
 
     /// Store the Temporary Scene (with `name`) into user scene `n` (0..600).
     pub fn save_scene(&mut self, n: u16, name: &str) {
+        if self.compare_refuses(None) {
+            return;
+        }
         if name != self.scene_name() {
             self.rename_scene(name);
         }
         self.session.write_scene(n);
-        self.user_names[usize::from(n)] = name.trim_end().to_string();
+        self.compare_saved();
+        let model = self.device_name();
+        let item = Item::UserScene(n);
+        if self.current_scene() == Some(SceneRef::User(n + 1)) {
+            // Saved over itself (maybe renamed): its mark stays.
+            let old = self.user_names[usize::from(n)].clone();
+            self.favorites.renamed(model, item, &old, name);
+        }
+        self.set_user_name(n, name.trim_end().to_string());
         self.dirty = false;
         self.tell(format!(
             "Saved \"{}\" to user scene {:03} (U{:02}-{:02})",
@@ -1239,9 +1356,20 @@ impl Editor {
 
     /// Store part `part`'s tone into user tone `idx` (0..512) and point the part at it.
     pub fn save_tone(&mut self, part: u8, idx: u16, name: &str) {
+        if self.compare_refuses(None) {
+            return;
+        }
         if self.part1_busy() {
             return self.warn("Wait for the tone backup or restore to finish first.");
         }
+        let model = self.device_name();
+        let item = Item::UserTone(idx);
+        if self.part_tone(part) == Some((71, 8 + (idx / 128) as u8, (idx % 128) as u8)) {
+            // Saved over itself (maybe renamed): its mark stays.
+            let old = self.tone_label(part);
+            self.favorites.renamed(model, item, &old, name);
+        }
+        self.favorites.slot_named(model, item, name);
         self.rename_tone(part, name);
         self.session.write_tone(part, idx);
         if let Some(t) = &mut self.user_tones {
@@ -1283,6 +1411,9 @@ impl Editor {
     /// Save Tone stores it). Settings the file has no place for keep their
     /// values.
     pub fn import_tone_svz(&mut self, part: u8, path: &Path) {
+        if self.compare_refuses(None) {
+            return;
+        }
         if part == 1 && self.part1_busy() {
             return self.warn("Wait for the tone backup or restore to finish first.");
         }
@@ -1335,6 +1466,9 @@ impl Editor {
 
     /// Load a `.syx` scene into the Temporary Scene (not stored until saved).
     pub fn import_scene(&mut self, path: &Path) {
+        if self.compare_refuses(None) {
+            return;
+        }
         if self.part1_busy() || self.restore.is_some() {
             return self.warn("Wait for the backup or restore to finish first.");
         }
@@ -1390,6 +1524,7 @@ impl Editor {
             .map(|b| (b.data[0], b.data[1], b.data[2]));
         self.scene_reload = None;
         self.tone_reload = [None; 4];
+        self.compare_clear();
         self.restore = Some(Restore {
             items: what.scenes,
             next: 0,
@@ -1897,7 +2032,7 @@ impl Editor {
         for &n in &b.want {
             if let Some(img) = &b.images[usize::from(n)] {
                 if let Some(name) = img.scene_name() {
-                    self.user_names[usize::from(n)] = name;
+                    self.set_user_name(n, name);
                 }
                 scenes.push(img.clone());
             }

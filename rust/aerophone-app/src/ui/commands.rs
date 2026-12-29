@@ -58,6 +58,10 @@ pub enum Command {
     ConvertZenology,
     Undo,
     Redo,
+    /// A/B: flip between the edits and the original (see `editor::compare`).
+    Compare,
+    /// Make the scene as it is now the original (B).
+    CompareSnapshot,
     PrevScene,
     NextScene,
     Reload,
@@ -92,6 +96,7 @@ pub fn shortcuts(ctx: &egui::Context) -> Vec<Command> {
         (shift(Key::Z), Command::Redo),
         (cmd(Key::Y), Command::Redo),
         (cmd(Key::Z), Command::Undo),
+        (cmd(Key::B), Command::Compare),
         (cmd(Key::S), Command::SaveScene),
         (cmd(Key::O), Command::Import),
         (cmd(Key::E), Command::Export),
@@ -116,6 +121,9 @@ pub struct MenuState {
     pub loaded: bool,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// A/B compare is possible / B (the original) plays.
+    pub can_compare: bool,
+    pub comparing: bool,
     pub backing_up: bool,
     /// The current setlist has entries.
     pub setlist: bool,
@@ -130,6 +138,8 @@ impl App {
             loaded: self.ed.scene.is_loaded(),
             can_undo: !self.ed.undo.is_empty(),
             can_redo: !self.ed.redo.is_empty(),
+            can_compare: self.ed.can_compare(),
+            comparing: self.ed.comparing(),
             backing_up: self.ed.backup.is_some() || self.ed.restore.is_some(),
             setlist: !self.ed.playlist.entries().is_empty(),
             theme: self.prefs.theme,
@@ -184,6 +194,8 @@ impl App {
             }
             Command::Undo => self.ed.undo(),
             Command::Redo => self.ed.redo(),
+            Command::Compare if loaded => self.ed.compare_toggle(),
+            Command::CompareSnapshot if loaded => self.ed.compare_snapshot(),
             Command::PrevScene if loaded => self.ed.step_scene(-1),
             Command::NextScene if loaded => self.ed.step_scene(1),
             Command::Reload if self.ed.is_online() => self.ed.load_scene(),
@@ -234,7 +246,7 @@ impl App {
             }
             clicked
         };
-        let entries: [(bool, &str, Option<String>, Command); 14] = [
+        let entries: [(bool, &str, Option<String>, Command); 16] = [
             (
                 s.loaded,
                 "Save to User Scene…",
@@ -266,12 +278,28 @@ impl App {
             ),
             (s.can_undo, "Undo", key("Z"), Command::Undo),
             (s.can_redo, "Redo", key("Y"), Command::Redo),
+            (
+                s.can_compare,
+                if s.comparing {
+                    "Back to Your Edits (A)"
+                } else {
+                    "Compare with Original"
+                },
+                key("B"),
+                Command::Compare,
+            ),
+            (
+                s.loaded && !s.comparing,
+                "Use Current as Original",
+                None,
+                Command::CompareSnapshot,
+            ),
             (s.loaded, "Previous Scene", key("["), Command::PrevScene),
             (s.loaded, "Next Scene", key("]"), Command::NextScene),
             (s.online, "Reload from Aerophone", key("R"), Command::Reload),
         ];
         for (i, (enabled, text, short, c)) in entries.into_iter().enumerate() {
-            if [5, 7, 9, 11].contains(&i) {
+            if [5, 7, 9, 11, 13].contains(&i) {
                 ui.separator();
             }
             if item(ui, enabled, text, short) {

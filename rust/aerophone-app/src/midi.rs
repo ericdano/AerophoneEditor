@@ -315,6 +315,11 @@ impl Link {
         self.sim.is_some()
     }
 
+    /// The simulated AE-30 of a demo link (tests look into its memory).
+    pub fn sim_mut(&mut self) -> Option<&mut Sim> {
+        self.sim.as_mut().map(|(s, _)| s.as_mut())
+    }
+
     pub fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
         if let Some((sim, tx)) = &mut self.sim {
             for reply in sim.handle(bytes) {

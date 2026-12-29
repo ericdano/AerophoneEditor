@@ -25,6 +25,8 @@ pub struct NativeMenu {
     needs_scene: Vec<MenuItem>,
     undo: MenuItem,
     redo: MenuItem,
+    compare: CheckMenuItem,
+    snapshot: MenuItem,
     backup: MenuItem,
     restore: MenuItem,
     export_setlist: MenuItem,
@@ -73,6 +75,7 @@ impl NativeMenu {
 
         let undo = item("Undo", Command::Undo, key(Code::KeyZ));
         let redo = item("Redo", Command::Redo, shift_key(Code::KeyZ));
+        let snapshot = item("Use Current as Original", Command::CompareSnapshot, None);
 
         let prev = item("Previous Scene", Command::PrevScene, key(Code::BracketLeft));
         let next = item("Next Scene", Command::NextScene, key(Code::BracketRight));
@@ -82,6 +85,9 @@ impl NativeMenu {
         let demo = item("Demo Mode", Command::Demo, None);
 
         let support = item("Roland AE-30 Manuals", Command::RolandSupport, None);
+        // Checked while the original (B) plays.
+        let compare = CheckMenuItem::new("Compare with Original", false, false, key(Code::KeyB));
+        commands.insert(compare.id().clone(), Command::Compare);
 
         let digit = [
             Code::Digit1,
@@ -144,7 +150,7 @@ impl NativeMenu {
             &PredefinedMenuItem::close_window(None),
         ]);
         let edit_menu = Submenu::new("Edit", true);
-        let _ = edit_menu.append_items(&[&undo, &redo]);
+        let _ = edit_menu.append_items(&[&undo, &redo, &sep(), &compare, &snapshot]);
         let _ = view_menu.append_items(&[
             &sep(),
             &theme_menu,
@@ -200,6 +206,8 @@ impl NativeMenu {
             needs_scene: vec![save, export, prev, next],
             undo,
             redo,
+            compare,
+            snapshot,
             backup,
             restore,
             export_setlist,
@@ -237,6 +245,10 @@ impl NativeMenu {
         }
         self.undo.set_enabled(s.can_undo);
         self.redo.set_enabled(s.can_redo);
+        // Checked while B (the original) plays.
+        self.compare.set_enabled(s.can_compare);
+        self.compare.set_checked(s.comparing);
+        self.snapshot.set_enabled(s.loaded && !s.comparing);
         self.backup.set_enabled(s.online && !s.backing_up);
         self.restore.set_enabled(s.online && !s.backing_up);
         self.export_setlist.set_enabled(s.setlist);

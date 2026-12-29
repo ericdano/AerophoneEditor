@@ -637,6 +637,7 @@ impl Editor {
         }
         // Keep the edits made to the entry playing now.
         self.playlist_capture(false);
+        self.compare_clear();
         self.dirty = false;
         self.playlist.active = Some(i);
         let e = self.playlist.entries()[i].clone();
@@ -665,10 +666,12 @@ impl Editor {
         }
         self.undo.clear();
         self.redo.clear();
+        // The copy is the original to compare edits with.
+        self.compare_loaded(&e.scene);
         match self.playlist_slot(i) {
             Some(n) => {
                 self.session.write_scene(n);
-                self.user_names[usize::from(n)] = name.clone();
+                self.set_user_name(n, name.clone());
                 let e = &mut self.playlist.entries_mut()[i];
                 e.slot = Some((n, name.clone()));
                 e.stored = true;
@@ -733,7 +736,8 @@ impl Editor {
         let Some(i) = self.playlist.active else {
             return;
         };
-        if !self.dirty || !self.scene.is_loaded() || self.restore.is_some() {
+        // While B (the original) plays, the edits are kept aside: copy those.
+        if !self.dirty || !self.edited_scene().is_loaded() || self.restore.is_some() {
             return;
         }
         if strict
@@ -743,13 +747,14 @@ impl Editor {
         {
             return;
         }
+        let scene = self.edited_scene().clone();
         let Some(e) = self.playlist.entries_mut().get_mut(i) else {
             return;
         };
-        if same_data(&e.scene, &self.scene) {
+        if same_data(&e.scene, &scene) {
             return;
         }
-        e.scene = self.scene.clone();
+        e.scene = scene;
         e.changed = true;
         e.stored = false;
         self.save_playlist();

@@ -19,7 +19,7 @@ use eframe::egui::{self, vec2, Align, Color32, Layout, RichText, Sense, Ui};
 use aerophone_core::params::data;
 use aerophone_core::scene::SceneRef;
 
-use crate::editor::{Conn, Editor};
+use crate::editor::{Conn, Editor, Item, Mark, Target};
 use theme::palette;
 
 pub const APP_NAME: &str = "Aerophone Editor";
@@ -123,6 +123,16 @@ pub struct SaveTone {
     pub name: String,
 }
 
+/// Editing the tags of a scene or tone.
+pub struct TagEdit {
+    pub item: Item,
+    /// What the slot holds (user slots), for the mark's key.
+    pub name: String,
+    /// What the dialog calls it.
+    pub title: String,
+    pub text: String,
+}
+
 /// Everything about what the window shows (not the instrument's data).
 pub struct View {
     pub tab: Tab,
@@ -135,10 +145,18 @@ pub struct View {
     pub tone_picker: Option<u8>,
     pub picker_bank: usize,
     pub picker_search: String,
+    /// Tone picker: only favorites / one tag (across all banks).
+    pub picker_fav: bool,
+    pub picker_tag: Option<String>,
     pub save_scene: Option<SaveScene>,
     pub save_tone: Option<SaveTone>,
     pub lib_user: bool,
     pub lib_search: String,
+    /// Scene list: only favorites / one tag.
+    pub lib_fav: bool,
+    pub lib_tag: Option<String>,
+    /// The Tags… dialog.
+    pub tag_edit: Option<TagEdit>,
     pub port: Option<String>,
     pub backup_choice: bool,
     /// Backup dialog: what to include.
@@ -188,10 +206,15 @@ impl Default for View {
             tone_picker: None,
             picker_bank: 0,
             picker_search: String::new(),
+            picker_fav: false,
+            picker_tag: None,
             save_scene: None,
             save_tone: None,
             lib_user: true,
             lib_search: String::new(),
+            lib_fav: false,
+            lib_tag: None,
+            tag_edit: None,
             port: None,
             backup_choice: false,
             backup_scenes: true,
@@ -360,6 +383,11 @@ impl App {
         if !self.ed.scene.is_loaded() {
             return;
         }
+        if self.ed.comparing() {
+            return self
+                .ed
+                .warn("Showing the original (B): switch back to A to save your edits.");
+        }
         let slot = match self.ed.current_scene() {
             Some(SceneRef::User(n)) => n - 1,
             _ => self
@@ -459,10 +487,14 @@ impl App {
                     self.ed.rename_scene(&name);
                 }
                 r.on_hover_text("Scene name — click to rename");
-                if self.ed.dirty {
+                if self.ed.comparing() {
+                    theme::dot(ui, pal.amber, 8.0);
+                    ui.label(RichText::new("original").color(pal.amber).size(12.0));
+                } else if self.ed.dirty {
                     theme::dot(ui, pal.amber, 8.0);
                     ui.label(RichText::new("edited").color(pal.amber).size(12.0));
                 }
+                self.ab_toggle(ui);
             } else {
                 ui.label(theme::title(APP_NAME, 18.0));
             }
@@ -552,7 +584,8 @@ impl App {
                 APP_NAME.to_string()
             };
             if !narrow || !loaded {
-                let right = if loaded { 150.0 } else { 40.0 };
+                let ab = if self.ed.can_compare() { 66.0 } else { 0.0 };
+                let right = if loaded { 150.0 + ab } else { 40.0 };
                 let w = (ui.available_width() - right).max(40.0);
                 ui.add_sized(
                     vec2(w, 24.0),
@@ -577,6 +610,7 @@ impl App {
                     if ui.add_enabled(undo, egui::Button::new("↶")).clicked() {
                         self.ed.undo();
                     }
+                    self.ab_toggle(ui);
                 }
             });
         });
@@ -612,6 +646,79 @@ impl App {
                     }
                 });
         });
+    }
+
+    /// A/B compare: "A" (the edits) and "B" (the original), shown while
+    /// there are edits. B lights up amber while it plays. Its context menu
+    /// (right-click / long-press) sets the compare point.
+    fn ab_toggle(&mut self, ui: &mut Ui) {
+        if !self.ed.can_compare() {
+            return;
+        }
+        let pal = palette(ui);
+        let on_b = self.ed.comparing();
+        let mut flip = false;
+        let mut snapshot = false;
+        let r = egui::Frame::new()
+            .fill(pal.control)
+            .corner_radius(theme::control_radius(ui).saturating_add(2))
+            .inner_margin(2)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                // In a right-to-left row (compact top bar), B goes first.
+                let sides = if ui.layout().prefer_right_to_left() {
+                    [(true, "B"), (false, "A")]
+                } else {
+                    [(false, "A"), (true, "B")]
+                };
+                ui.horizontal(|ui| {
+                    for (b, label) in sides {
+                        let sel = b == on_b;
+                        let fill = match (sel, b) {
+                            (true, true) => pal.amber,
+                            (true, false) => pal.accent,
+                            _ => Color32::TRANSPARENT,
+                        };
+                        let mut text = RichText::new(label).family(theme::semibold());
+                        if sel {
+                            text = text.color(pal.on_accent);
+                        }
+                        let r = ui
+                            .add(
+                                egui::Button::new(text)
+                                    .fill(fill)
+                                    .corner_radius(6)
+                                    .min_size(vec2(26.0, 0.0)),
+                            )
+                            .on_hover_text(if b {
+                                "B: the scene as loaded or last saved (⌘B)"
+                            } else {
+                                "A: your edits (⌘B)"
+                            });
+                        if r.clicked() && !sel {
+                            flip = true;
+                        }
+                        r.context_menu(|ui| {
+                            if ui
+                                .add_enabled(!on_b, egui::Button::new("Use Current as Original"))
+                                .clicked()
+                            {
+                                snapshot = true;
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+            });
+        r.response
+            .on_hover_text("Compare your edits (A) with the original (B)");
+        let ctx = ui.ctx().clone();
+        if flip {
+            self.run_command(&ctx, Command::Compare);
+        }
+        if snapshot {
+            self.run_command(&ctx, Command::CompareSnapshot);
+        }
     }
 
     /// The compact top bar's scene list button: the scene's place (and
@@ -719,6 +826,7 @@ impl App {
                 &mut self.view.lib_user,
                 &[(true, "User"), (false, "Presets")],
             );
+            fav_chip(ui, &mut self.view.lib_fav);
             if self.view.tab == Tab::Live && !self.view.compact {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
@@ -731,13 +839,30 @@ impl App {
                 });
             }
         });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.view.lib_search)
-                .hint_text("Search scenes")
-                .desired_width(f32::INFINITY),
+        let model = self.ed.fav_model();
+        let tags = self.ed.favorites.all_tags(model, true);
+        search_row(
+            ui,
+            "lib_tag",
+            &mut self.view.lib_search,
+            "Search scenes or tags",
+            &mut self.view.lib_tag,
+            &tags,
         );
         ui.add_space(4.0);
         let q = self.view.lib_search.to_lowercase();
+        let (fav, tag) = (self.view.lib_fav, self.view.lib_tag.clone());
+        let filtered = fav || tag.is_some();
+        let shows = |ed: &Editor, item: Item, name: &str| {
+            let favs = &ed.favorites;
+            (q.is_empty()
+                || name.to_lowercase().contains(&q)
+                || favs.tag_matches(model, item, name, &q))
+                && (!fav || favs.starred(model, item, name))
+                && tag
+                    .as_ref()
+                    .is_none_or(|t| favs.has_tag(model, item, name, t))
+        };
         let current = self.ed.current_scene();
         let bottom_h = 74.0;
         let list_h = (ui.available_height() - bottom_h).max(100.0);
@@ -745,12 +870,16 @@ impl App {
         if self.view.lib_user {
             let rows: Vec<u16> = (0..600u16)
                 .filter(|&n| {
-                    q.is_empty()
-                        || self.ed.user_names[usize::from(n)]
-                            .to_lowercase()
-                            .contains(&q)
+                    shows(
+                        &self.ed,
+                        Item::UserScene(n),
+                        &self.ed.user_names[usize::from(n)],
+                    )
                 })
                 .collect();
+            if rows.is_empty() && filtered {
+                no_marks(ui, "scene");
+            }
             egui::ScrollArea::vertical()
                 .id_salt("lib_user")
                 .max_height(list_h)
@@ -761,17 +890,22 @@ impl App {
                         let empty = name.is_empty() || name == "INIT SCENE";
                         let sel = current == Some(SceneRef::User(n + 1));
                         let label = format!("U{:02}-{:02}", n / 50 + 1, n % 50 + 1);
-                        let r = lib_row(
+                        let item = Item::UserScene(n);
+                        let r = lib_row_m(
                             ui,
                             &label,
                             if name.is_empty() { "…" } else { &name },
                             sel,
                             empty,
+                            70.0,
+                            self.ed.mark(item, &name),
                         );
                         if r.clicked() {
                             self.ed.select_user(n);
                         }
                         r.context_menu(|ui| {
+                            self.mark_menu(ui, item, &name, &name);
+                            ui.separator();
                             if ui.button("Save current scene here…").clicked() {
                                 self.view.save_scene = Some(SaveScene {
                                     slot: n,
@@ -785,11 +919,15 @@ impl App {
         } else {
             let rows: Vec<usize> = (0..self.ed.preset_names.len())
                 .filter(|&i| {
-                    q.is_empty() || self.ed.preset_names[i].name.to_lowercase().contains(&q)
+                    let s = &self.ed.preset_names[i];
+                    shows(&self.ed, Item::PresetScene(s.msb, s.lsb, s.pc), &s.name)
                 })
                 .collect();
-            if rows.is_empty() && q.is_empty() {
+            if rows.is_empty() && q.is_empty() && !filtered {
                 ui.label(RichText::new("Preset names load after connecting…").color(pal.weak));
+            }
+            if rows.is_empty() && filtered {
+                no_marks(ui, "scene");
             }
             egui::ScrollArea::vertical()
                 .id_salt("lib_preset")
@@ -805,9 +943,20 @@ impl App {
                             }
                             _ => String::new(),
                         };
-                        if lib_row(ui, &label, &s.name, current == Some(r), false).clicked() {
+                        let item = Item::PresetScene(s.msb, s.lsb, s.pc);
+                        let row = lib_row_m(
+                            ui,
+                            &label,
+                            &s.name,
+                            current == Some(r),
+                            false,
+                            70.0,
+                            self.ed.mark(item, &s.name),
+                        );
+                        if row.clicked() {
                             self.ed.select_scene(s.msb, s.lsb, s.pc);
                         }
+                        row.context_menu(|ui| self.mark_menu(ui, item, "", &s.name));
                     }
                 });
         }
@@ -867,6 +1016,98 @@ impl App {
         });
         if let Some(c) = run {
             self.run_command(&ctx, c);
+        }
+    }
+
+    /// Context menu entries for a scene or tone: favorite, tags. `name` is
+    /// what a user slot holds ("" for presets), `title` what to call it.
+    fn mark_menu(&mut self, ui: &mut Ui, item: Item, name: &str, title: &str) {
+        let mark = self.ed.mark(item, name).cloned().unwrap_or_default();
+        let star = if mark.star {
+            "Remove from Favorites"
+        } else {
+            "★ Add to Favorites"
+        };
+        if ui.button(star).clicked() {
+            self.ed.toggle_favorite(item, name);
+            ui.close();
+        }
+        let tags = if mark.tags.is_empty() {
+            "Tags…".to_string()
+        } else {
+            format!("Tags… ({})", mark.tags.join(", "))
+        };
+        if ui.button(tags).clicked() {
+            self.view.tag_edit = Some(TagEdit {
+                item,
+                name: name.to_string(),
+                title: title.trim_end().to_string(),
+                text: mark.tags.join(", "),
+            });
+            ui.close();
+        }
+    }
+
+    /// The Tags… dialog: comma-separated text, plus the tags already in
+    /// use to tap (no typing needed on a phone).
+    fn tags_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut te) = self.view.tag_edit.take() else {
+            return;
+        };
+        let scenes = matches!(te.item, Item::UserScene(_) | Item::PresetScene(..));
+        let known = self.ed.favorites.all_tags(self.ed.fav_model(), scenes);
+        let mut done = None;
+        let id = egui::Id::unique("tags_dialog");
+        let modal = self.typing_modal(ctx, id).show(ctx, |ui| {
+            ui.set_width(320.0_f32.min(ui.available_width()));
+            ui.label(theme::title(
+                format!("Tags for \u{201c}{}\u{201d}", te.title),
+                16.0,
+            ));
+            ui.add_space(6.0);
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut te.text)
+                    .hint_text("e.g. lead, ballad, gig")
+                    .desired_width(f32::INFINITY),
+            );
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if !known.is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let have = crate::editor::parse_tags(&te.text);
+                    for t in &known {
+                        let on = have.iter().any(|h| h.eq_ignore_ascii_case(t));
+                        if ui.add(egui::Button::new(t.as_str()).selected(on)).clicked() {
+                            let mut v: Vec<String> = have
+                                .iter()
+                                .filter(|h| !h.eq_ignore_ascii_case(t))
+                                .cloned()
+                                .collect();
+                            if !on {
+                                v.push(t.clone());
+                            }
+                            te.text = v.join(", ");
+                        }
+                    }
+                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    done = Some(false);
+                }
+                if ui.add(theme::primary(ui, "Save")).clicked() || enter {
+                    done = Some(true);
+                }
+            });
+        });
+        if modal.should_close() && done.is_none() {
+            done = Some(false);
+        }
+        match done {
+            Some(true) => self.ed.set_tags(te.item, &te.name, &te.text),
+            Some(false) => {}
+            None => self.view.tag_edit = Some(te),
         }
     }
 
@@ -1529,86 +1770,158 @@ impl App {
                         .size(12.0)
                         .color(pal.weak),
                 );
-                let banks = ["Preset A", "Preset B", "Preset C", "SuperNATURAL", "Drum Kits", "User"];
+                let model = self.ed.fav_model();
+                let tags = self.ed.favorites.all_tags(model, false);
+                // Favorites and tags span every bank.
+                let filtered = self.view.picker_fav || self.view.picker_tag.is_some();
                 ui.horizontal_wrapped(|ui| {
-                    for (i, b) in banks.iter().enumerate() {
-                        if ui.selectable_label(self.view.picker_bank == i, *b).clicked() {
+                    for (i, b) in TONE_BANKS.iter().enumerate() {
+                        let sel = self.view.picker_bank == i && !filtered;
+                        if ui.selectable_label(sel, b.0).clicked() {
                             self.view.picker_bank = i;
-                            if i == 5 && self.ed.user_tones.is_none() {
-                                self.ed.load_user_tones();
-                            }
+                            self.view.picker_fav = false;
+                            self.view.picker_tag = None;
                         }
                     }
+                    ui.separator();
+                    fav_chip(ui, &mut self.view.picker_fav);
                 });
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.view.picker_search)
-                        .hint_text("Search tones or categories")
-                        .desired_width(f32::INFINITY),
+                search_row(
+                    ui,
+                    "picker_tag",
+                    &mut self.view.picker_search,
+                    "Search tones, categories or tags",
+                    &mut self.view.picker_tag,
+                    &tags,
                 );
-                let q = self.view.picker_search.to_lowercase();
-                let d = data();
-                let (key, msb, lsb0): (&str, u8, u8) = match self.view.picker_bank {
-                    0 => ("A", 71, 72),
-                    1 => ("B", 71, 73),
-                    2 => ("C", 71, 74),
-                    3 => ("SN", 89, 66),
-                    4 => ("DK", 70, 66),
-                    _ => ("U", 71, 8),
-                };
-                // (msb, lsb, pc, name, category)
-                let items: Vec<(u8, u8, u8, String, String)> = if key == "U" {
-                    match &self.ed.user_tones {
-                        // Names not readable on this link: every slot by number.
-                        Some(names) if self.ed.tone_names_unknown => {
-                            ui.label(
-                                RichText::new("Tone names can't be read over this Bluetooth connection; connect by USB to see them.")
-                                    .small()
-                                    .color(pal.weak),
-                            );
-                            (0..names.len())
-                                .map(|i| (71, 8 + (i / 128) as u8, (i % 128) as u8, format!("User Tone {:03}", i + 1), String::new()))
-                                .collect()
-                        }
-                        Some(names) => names
-                            .iter()
-                            .enumerate()
-                            .map(|(i, n)| (71, 8 + (i / 128) as u8, (i % 128) as u8, n.clone(), String::new()))
-                            .filter(|(_, _, _, n, _)| !n.is_empty() && n != "INIT TONE")
-                            .collect(),
-                        None => {
-                            ui.spinner();
-                            Vec::new()
-                        }
-                    }
+                let filtered = self.view.picker_fav || self.view.picker_tag.is_some();
+                let wants_user = filtered || TONE_BANKS[self.view.picker_bank].1 == "U";
+                if wants_user && self.ed.user_tones.is_none() {
+                    self.ed.load_user_tones();
+                }
+                if self.ed.tone_names_unknown && wants_user {
+                    ui.label(
+                        RichText::new("Tone names can't be read over this Bluetooth connection; connect by USB to see them.")
+                            .small()
+                            .color(pal.weak),
+                    );
+                }
+                let banks: Vec<usize> = if filtered {
+                    (0..TONE_BANKS.len()).collect()
                 } else {
-                    let names = d.tones.get(key).cloned().unwrap_or_default();
-                    let cats = d.tone_cats.get(key).cloned().unwrap_or_default();
-                    names
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, n)| !n.is_empty())
-                        .map(|(i, n)| (msb, lsb0, i as u8, n.clone(), cats.get(i).cloned().unwrap_or_default()))
-                        .collect()
+                    vec![self.view.picker_bank]
                 };
+                let mut items: Vec<PickerTone> = Vec::new();
+                let mut waiting = false;
+                for b in banks {
+                    match self.picker_bank_tones(b, filtered) {
+                        Some(v) => items.extend(v),
+                        None => waiting = true,
+                    }
+                }
+                if waiting && !filtered {
+                    ui.spinner();
+                }
+                let q = self.view.picker_search.to_lowercase();
+                let (fav, tag) = (self.view.picker_fav, self.view.picker_tag.clone());
+                let favs = &self.ed.favorites;
                 let items: Vec<_> = items
                     .into_iter()
-                    .filter(|it| q.is_empty() || it.3.to_lowercase().contains(&q) || it.4.to_lowercase().contains(&q))
+                    .filter(|it| {
+                        (q.is_empty()
+                            || it.name.to_lowercase().contains(&q)
+                            || it.cat.to_lowercase().contains(&q)
+                            || favs.tag_matches(model, it.item, &it.key_name, &q))
+                            && (!fav || favs.starred(model, it.item, &it.key_name))
+                            && tag
+                                .as_ref()
+                                .is_none_or(|t| favs.has_tag(model, it.item, &it.key_name, t))
+                    })
                     .collect();
+                if items.is_empty() && filtered {
+                    no_marks(ui, "tone");
+                }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show_rows(ui, 22.0, items.len(), |ui, range| {
-                        for (m, l, p, name, cat) in &items[range] {
-                            let sel = current == Some((*m, *l, *p));
-                            let r = lib_row_w(ui, cat, name, sel, false, 125.0);
+                        for it in &items[range] {
+                            let (m, l, p) = it.bank;
+                            let sel = current == Some((m, l, p));
+                            let r = lib_row_m(
+                                ui,
+                                &it.cat,
+                                &it.name,
+                                sel,
+                                false,
+                                125.0,
+                                self.ed.mark(it.item, &it.key_name),
+                            );
                             if r.clicked() {
-                                self.ed.choose_tone(part, *m, *l, *p);
+                                self.ed.choose_tone(part, m, l, p);
                             }
+                            r.context_menu(|ui| {
+                                self.mark_menu(ui, it.item, &it.key_name, &it.name)
+                            });
                         }
                     });
             });
         if !open {
             self.view.tone_picker = None;
         }
+    }
+
+    /// The tones of tone picker bank `b` (see [`TONE_BANKS`]); None while
+    /// the user tone names are loading. `labelled`: the bank's name in the
+    /// category column (lists across banks).
+    fn picker_bank_tones(&self, b: usize, labelled: bool) -> Option<Vec<PickerTone>> {
+        let (bank_name, key, msb, lsb0) = TONE_BANKS[b];
+        if key == "U" {
+            let names = self.ed.user_tones.as_ref()?;
+            let unknown = self.ed.tone_names_unknown;
+            return Some(
+                names
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| unknown || (!n.is_empty() && *n != "INIT TONE"))
+                    .map(|(i, n)| PickerTone {
+                        bank: (71, 8 + (i / 128) as u8, (i % 128) as u8),
+                        item: Item::UserTone(i as u16),
+                        name: if unknown {
+                            format!("User Tone {:03}", i + 1)
+                        } else {
+                            n.clone()
+                        },
+                        key_name: n.clone(),
+                        cat: if labelled {
+                            "User".into()
+                        } else {
+                            String::new()
+                        },
+                    })
+                    .collect(),
+            );
+        }
+        let d = data();
+        let names = d.tones.get(key).cloned().unwrap_or_default();
+        let cats = d.tone_cats.get(key).cloned().unwrap_or_default();
+        Some(
+            names
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| !n.is_empty())
+                .map(|(i, n)| PickerTone {
+                    bank: (msb, lsb0, i as u8),
+                    item: Item::PresetTone(msb, lsb0, i as u8),
+                    name: n.clone(),
+                    key_name: String::new(),
+                    cat: if labelled {
+                        bank_name.to_string()
+                    } else {
+                        cats.get(i).cloned().unwrap_or_default()
+                    },
+                })
+                .collect(),
+        )
     }
 
     /// Read a `.syx` file and open the Restore window for it.
@@ -2853,6 +3166,19 @@ impl App {
             {
                 self.open_save();
             }
+            // `AE30_COMPARE=a|b`: an edit (the reverb level), and with b
+            // the original playing (A/B compare).
+            if let Ok(side) = std::env::var("AE30_COMPARE") {
+                let ready = self.ed.scene.is_loaded() && !self.ed.is_loading();
+                if ready && !self.ed.can_compare() {
+                    let p = data().table("Perf_rev").at(2).unwrap();
+                    let v = self.ed.value(Target::Scene, "Perf_rev", p).unwrap_or(0);
+                    self.ed.set(Target::Scene, "Perf_rev", p, (v + 20) % 128);
+                    if side == "b" {
+                        self.ed.compare_toggle();
+                    }
+                }
+            }
             let dialog = std::env::var("AE30_DIALOG");
             if dialog.as_deref() == Ok("backup")
                 && !self.view.backup_choice
@@ -2894,7 +3220,24 @@ impl App {
                     self.view.pl_selected.insert(0);
                 }
                 Ok("setlist") => self.view.pl_name = Some((None, String::new())),
+                // The Tags… dialog for the first user scene.
+                Ok("tags") => {
+                    let name = self.ed.user_names[0].clone();
+                    let mark = self.ed.mark(Item::UserScene(0), &name);
+                    let text = mark.map(|m| m.tags.join(", ")).unwrap_or_default();
+                    self.view.tag_edit = Some(TagEdit {
+                        item: Item::UserScene(0),
+                        title: name.clone(),
+                        name,
+                        text,
+                    });
+                }
                 _ => {}
+            }
+            // `AE30_FAV=1`: the scene list and tone picker show favorites only.
+            if std::env::var_os("AE30_FAV").is_some() {
+                self.view.lib_fav = true;
+                self.view.picker_fav = true;
             }
             if let Ok(t) = std::env::var("AE30_PICKER") {
                 self.view.tone_picker = t.parse().ok();
@@ -2965,6 +3308,146 @@ fn accent_swatch(ui: &mut Ui, name: &str, colour: Color32, selected: bool) -> bo
 /// A list row: a short tag and a name.
 fn lib_row(ui: &mut Ui, tag: &str, name: &str, selected: bool, dim: bool) -> egui::Response {
     lib_row_w(ui, tag, name, selected, dim, 70.0)
+}
+
+/// A list row with its favorite star and tags at the right (the tags
+/// where there's room).
+fn lib_row_m(
+    ui: &mut Ui,
+    tag: &str,
+    name: &str,
+    selected: bool,
+    dim: bool,
+    tag_w: f32,
+    mark: Option<&Mark>,
+) -> egui::Response {
+    let r = lib_row_w(ui, tag, name, selected, dim, tag_w);
+    let Some(m) = mark else { return r };
+    let pal = palette(ui);
+    let mut right = r.rect.right() - 8.0;
+    if m.star {
+        let g = ui.painter().text(
+            egui::pos2(right, r.rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            "★",
+            egui::FontId::proportional(13.0),
+            pal.amber,
+        );
+        right = g.left() - 6.0;
+    }
+    if !m.tags.is_empty() {
+        let name_w = ui
+            .painter()
+            .layout_no_wrap(name.to_string(), egui::FontId::proportional(12.5), pal.text)
+            .size()
+            .x;
+        let room = right - (r.rect.left() + tag_w + name_w + 12.0);
+        if room > 30.0 {
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                m.tags.join(", "),
+                egui::FontId::proportional(10.5),
+                pal.weak,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+            let galley = ui.painter().layout_job(job);
+            let pos = egui::pos2(
+                right - galley.size().x,
+                r.rect.center().y - galley.size().y / 2.0,
+            );
+            ui.painter().galley(pos, galley, pal.weak);
+        }
+    }
+    r
+}
+
+/// Tone picker banks: (label, tone list key, MSB, LSB of the first 128).
+const TONE_BANKS: [(&str, &str, u8, u8); 6] = [
+    ("Preset A", "A", 71, 72),
+    ("Preset B", "B", 71, 73),
+    ("Preset C", "C", 71, 74),
+    ("SuperNATURAL", "SN", 89, 66),
+    ("Drum Kits", "DK", 70, 66),
+    ("User", "U", 71, 8),
+];
+
+/// A tone picker row.
+struct PickerTone {
+    /// (MSB, LSB, PC)
+    bank: (u8, u8, u8),
+    item: Item,
+    name: String,
+    /// The name a mark on it is keyed by (user tones; "" for presets).
+    key_name: String,
+    /// Category, or the bank in lists across banks.
+    cat: String,
+}
+
+/// The "★" filter chip: only favorites.
+fn fav_chip(ui: &mut Ui, on: &mut bool) {
+    let text = if ui.available_width() > 150.0 {
+        "★ Favorites"
+    } else {
+        "★"
+    };
+    if ui
+        .add(egui::Button::new(text).selected(*on))
+        .on_hover_text("Show only favorites")
+        .clicked()
+    {
+        *on = !*on;
+    }
+}
+
+/// A search field, with a tag filter after it when there are tags.
+fn search_row(
+    ui: &mut Ui,
+    id: &str,
+    search: &mut String,
+    hint: &str,
+    tag: &mut Option<String>,
+    tags: &[String],
+) {
+    // A tag that's no longer used stops filtering.
+    if tag
+        .as_ref()
+        .is_some_and(|t| !tags.iter().any(|x| x.eq_ignore_ascii_case(t)))
+    {
+        *tag = None;
+    }
+    ui.horizontal(|ui| {
+        let combo_w = if tags.is_empty() { 0.0 } else { 104.0 };
+        ui.add(
+            egui::TextEdit::singleline(search)
+                .hint_text(hint)
+                .desired_width((ui.available_width() - combo_w).max(60.0)),
+        );
+        if tags.is_empty() {
+            return;
+        }
+        egui::ComboBox::from_id_salt(id)
+            .width(combo_w - 12.0)
+            .selected_text(tag.clone().unwrap_or_else(|| "All tags".into()))
+            .truncate()
+            .show_ui(ui, |ui| {
+                ui.selectable_value(tag, None, "All tags");
+                for t in tags {
+                    ui.selectable_value(tag, Some(t.clone()), t.as_str());
+                }
+            });
+    });
+}
+
+/// What an empty filtered list says.
+fn no_marks(ui: &mut Ui, what: &str) {
+    let pal = palette(ui);
+    ui.label(
+        RichText::new(format!(
+            "Nothing here yet. Right-click (or long-press) a {what} to add it to \
+             your favorites or give it tags."
+        ))
+        .size(12.0)
+        .color(pal.weak),
+    );
 }
 
 fn lib_row_w(
@@ -3321,6 +3804,7 @@ impl eframe::App for App {
         self.zenology_dialog(&ctx);
         self.save_tone_dialog(&ctx);
         self.setlist_dialogs(&ctx);
+        self.tags_dialog(&ctx);
         self.about_dialog(&ctx);
         self.update_dialog(&ctx);
         self.preferences_window(&ctx);

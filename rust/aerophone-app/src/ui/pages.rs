@@ -816,7 +816,9 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
                 song.as_deref().unwrap_or(&ed.scene_name()),
                 34.0,
             ));
-            if ed.dirty {
+            if ed.comparing() {
+                ui.label(RichText::new("original (B)").color(pal.amber));
+            } else if ed.dirty {
                 ui.label(RichText::new("edited").color(pal.amber));
             }
         });
