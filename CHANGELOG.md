@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Back up user tones and System settings:** **Back Up…** now offers user scenes, user tones and System settings, all in one `.syx` file. The AE-30 has no way to read a stored tone directly, so each tone is chosen for Part 1 and read from there; afterwards Part 1 gets its own tone back, unsaved edits included (also when you cancel). Tones with names are backed up (all 512 slots over a Bluetooth connection on Windows, where the names can't be read).
+- **Restore tones and System settings:** **Restore…** lists what a backup holds (scenes, user tones, System settings) with a checkbox for each. It writes System settings first, then tones, then scenes, and reads each one back to check it. System settings are only restored when you tick them, and the editor asks once more before writing them. A backup made on an AE-30 restores to an AE-20 without the Thumb Pad and Motion settings, and the other way round an AE-30 keeps its own.
+- Command line: `backup FILE.syx … --tones --system` and `restore FILE.syx … --tones --system`.
+
+### Changed
+
+- The menu items are now **Back Up…** and **Restore Backup…**. Older scene backups still restore as before.
+
 ## v1.2.1 — 2026-12-19
 
 A small fix for the update notice.

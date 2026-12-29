@@ -10,6 +10,9 @@
 //! - DT1: placed in memory. A Setup change loads that scene into the
 //!   Temporary Scene; a part's tone change loads that tone into its
 //!   temporary tone; the store commands copy into user scenes/tones.
+//! - User tones keep their full data: the tone-write command copies the
+//!   part's temporary tone, and choosing a user tone for a part loads it
+//!   (a slot never written loads a default tone named "User Tone N").
 
 use std::collections::HashMap;
 
@@ -116,6 +119,8 @@ pub struct Sim {
     images: HashMap<Area, Image>,
     presets: Vec<Preset>,
     user_tones: Vec<String>,
+    /// Stored user tones (as part 1 Temporary Tone images), by slot.
+    user_tone_data: HashMap<u16, Image>,
 }
 
 impl Default for Sim {
@@ -131,6 +136,7 @@ impl Sim {
             images: HashMap::new(),
             presets: presets(),
             user_tones: vec![String::new(); usize::from(USER_TONES)],
+            user_tone_data: HashMap::new(),
         };
         // Start on the first demo scene.
         let setup = sim.image(Area::Setup);
@@ -214,13 +220,11 @@ impl Sim {
         }
         if (cmd::TONE_WRITE.0..cmd::TONE_WRITE.0 + 16).contains(&at.0) {
             let part = ((at.0 - cmd::TONE_WRITE.0) / 4 + 1) as u8;
-            let idx = sysex::unpack_nibbles(d.get(1..4).unwrap_or(&[])) as usize;
-            let name = self
-                .image(Area::TempTone(part))
-                .scene_name()
-                .unwrap_or_default();
-            if let Some(slot) = self.user_tones.get_mut(idx) {
-                *slot = name;
+            let idx = sysex::unpack_nibbles(d.get(1..4).unwrap_or(&[])) as u16;
+            if idx < USER_TONES {
+                let img = self.image(Area::TempTone(part)).retarget(Area::TempTone(1));
+                self.user_tones[usize::from(idx)] = img.scene_name().unwrap_or_default();
+                self.user_tone_data.insert(idx, img);
             }
             return Vec::new();
         }
@@ -339,12 +343,18 @@ impl Sim {
         }
     }
 
-    /// A part's temporary tone, named after the tone the part plays.
+    /// A part's temporary tone: a stored user tone, or one named after
+    /// the tone the part plays.
     fn load_temp_tone(&mut self, part: u8) {
         let (msb, lsb, pc) = self.part_tone(part);
         let name = match (msb, lsb) {
             (71, 8..=11) => {
                 let i = usize::from(lsb - 8) * 128 + usize::from(pc);
+                if let Some(img) = self.user_tone_data.get(&(i as u16)) {
+                    let img = img.retarget(Area::TempTone(part));
+                    self.images.insert(Area::TempTone(part), img);
+                    return;
+                }
                 self.user_tones
                     .get(i)
                     .filter(|s| !s.is_empty())
@@ -729,6 +739,50 @@ mod tests {
             sim.image(Area::UserScene(599)).scene_name().as_deref(),
             Some("Stored")
         );
+    }
+
+    /// Read a part's Temporary Tone from the simulator.
+    fn read_tone(sim: &mut Sim, s: &mut Session, part: u8) -> Image {
+        s.read_area(1, Area::TempTone(part));
+        let mut img = Image::new(Area::TempTone(part));
+        for e in run(sim, s) {
+            if let Event::Data { addr, data } = e {
+                img.apply(addr, &data);
+            }
+        }
+        assert!(img.is_loaded());
+        img
+    }
+
+    #[test]
+    fn user_tones_keep_their_data() {
+        let mut sim = Sim::new();
+        let mut s = Session::new(DEFAULT_DEVICE);
+        let part3 = Area::TempScene.base().0 + (0x32 << 7) + 2;
+        // An edited tone on part 2, stored in user tone 130.
+        let at = Area::TempTone(2).base();
+        s.write(at, &name_bytes("My Tone"), false);
+        s.write(sysex::Addr(at.0 + 0x10), &[0x33], false);
+        s.write_tone(2, 130);
+        run(&mut sim, &mut s);
+        let stored = read_tone(&mut sim, &mut s, 2);
+        assert_eq!(sim.user_tones[130], "My Tone");
+        // Choosing it on part 3 loads that data.
+        s.write(sysex::Addr(part3), &[71, 9, 2], false);
+        run(&mut sim, &mut s);
+        let loaded = read_tone(&mut sim, &mut s, 3);
+        assert_eq!(loaded.scene_name().as_deref(), Some("My Tone"));
+        for (a, b) in loaded.blocks.iter().zip(&stored.blocks) {
+            assert_eq!(a.data, b.data, "{}", a.name());
+        }
+        assert_eq!(loaded.blocks[0].data[0x10], 0x33);
+        // A slot never written: a default tone.
+        s.write(sysex::Addr(part3), &[71, 8, 5], false);
+        run(&mut sim, &mut s);
+        let fresh = read_tone(&mut sim, &mut s, 3);
+        assert_eq!(fresh.scene_name().as_deref(), Some("User Tone 6"));
+        // The name list has the stored tone.
+        assert!(sim.tone_list().len() == 2);
     }
 
     #[test]

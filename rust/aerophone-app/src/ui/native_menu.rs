@@ -58,8 +58,8 @@ impl NativeMenu {
         let save = item("Save to User Scene…", Command::SaveScene, key(Code::KeyS));
         let import = item("Import Scene…", Command::Import, key(Code::KeyO));
         let export = item("Export Scene…", Command::Export, key(Code::KeyE));
-        let backup = item("Back Up User Scenes…", Command::Backup, None);
-        let restore = item("Restore Scenes…", Command::Restore, None);
+        let backup = item("Back Up…", Command::Backup, None);
+        let restore = item("Restore Backup…", Command::Restore, None);
 
         let undo = item("Undo", Command::Undo, key(Code::KeyZ));
         let redo = item("Redo", Command::Redo, shift_key(Code::KeyZ));

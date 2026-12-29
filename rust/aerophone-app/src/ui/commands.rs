@@ -142,12 +142,14 @@ impl App {
                     self.ed.export_scene(&path);
                 }
             }
-            Command::Backup if self.ed.is_online() && self.ed.backup.is_none() => {
+            Command::Backup if self.ed.is_online() && !self.ed.library_busy() => {
                 self.view.backup_choice = true;
+                // The tone count in the dialog comes from the names.
+                if self.ed.user_tones.is_none() {
+                    self.ed.load_user_tones();
+                }
             }
-            Command::Restore
-                if self.ed.is_online() && self.ed.backup.is_none() && self.ed.restore.is_none() =>
-            {
+            Command::Restore if self.ed.is_online() && !self.ed.library_busy() => {
                 super::files::open(super::files::Open::Restore);
             }
             Command::Undo => self.ed.undo(),
@@ -211,15 +213,10 @@ impl App {
             ),
             (s.online, "Import Scene…", key("O"), Command::Import),
             (s.loaded, "Export Scene…", key("E"), Command::Export),
+            (s.online && !s.backing_up, "Back Up…", None, Command::Backup),
             (
                 s.online && !s.backing_up,
-                "Back Up User Scenes…",
-                None,
-                Command::Backup,
-            ),
-            (
-                s.online && !s.backing_up,
-                "Restore Scenes…",
+                "Restore Backup…",
                 None,
                 Command::Restore,
             ),

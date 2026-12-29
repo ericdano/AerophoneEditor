@@ -20,7 +20,9 @@ use aerophone_core::syx;
 
 use crate::midi::{self, Link, Waker};
 
+mod library;
 mod playlist;
+pub use library::{SystemJob, ToneJob};
 pub use playlist::{Entry, Playlist};
 
 const TAG_SETUP: u64 = 1;
@@ -29,6 +31,8 @@ const TAG_SYSTEM: u64 = 3;
 const TAG_TONE: u64 = 10; // + part
 const TAG_BACKUP: u64 = 100;
 const TAG_RESTORE: u64 = 200;
+/// Reads of a tone or System backup/restore (see `library`).
+const TAG_LIB: u64 = 300;
 
 /// Edits to the same setting this close together undo as one step.
 const UNDO_MERGE: Duration = Duration::from_millis(1200);
@@ -83,6 +87,16 @@ pub struct Backup {
     pub path: std::path::PathBuf,
     /// Scenes to save (0-based), in order.
     pub want: Vec<u16>,
+    /// Also back up the user tones / System settings (read before the scenes).
+    pub tones: bool,
+    pub system: bool,
+    phase: Phase,
+    tone_images: Vec<(u16, Image)>,
+    /// Tones that couldn't be read, and why.
+    pub tone_failed: Vec<(u16, String)>,
+    tone_note: Option<String>,
+    system_image: Option<Image>,
+    cancelled: bool,
     images: Vec<Option<Image>>,
     start: Option<u16>,
     block_mode: bool,
@@ -97,7 +111,8 @@ impl Backup {
             .is_some_and(Image::is_loaded)
     }
 
-    /// (scenes finished, scenes wanted)
+    /// (scenes finished, scenes wanted); see [`Editor::backup_progress`]
+    /// for the whole backup.
     pub fn progress(&self) -> (usize, usize) {
         let done = self
             .want
@@ -107,22 +122,42 @@ impl Backup {
         (done, self.want.len())
     }
 
-    /// Estimated time left, once a few scenes are in.
-    pub fn eta(&self) -> Option<Duration> {
-        let (done, total) = self.progress();
-        (done >= 3).then(|| {
-            self.started
-                .elapsed()
-                .mul_f64((total - done) as f64 / done as f64)
-        })
-    }
-
     fn next_missing(&self) -> Option<u16> {
         self.want
             .iter()
             .copied()
             .find(|&n| !self.loaded(n) && !self.gave_up.contains(&n))
     }
+}
+
+/// What a backup or restore is working on, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    System,
+    Tones,
+    Scenes,
+}
+
+/// What to back up.
+#[derive(Debug, Clone, Default)]
+pub struct BackupWhat {
+    /// User scenes (0-based).
+    pub scenes: Vec<u16>,
+    /// The user tones with names (all 512 if the names can't be read).
+    pub tones: bool,
+    pub system: bool,
+}
+
+/// What to restore, from a backup file.
+#[derive(Debug, Clone, Default)]
+pub struct RestoreWhat {
+    /// (target user scene 0..600, scene)
+    pub scenes: Vec<(u16, Image)>,
+    /// (user tone slot 0..512, tone)
+    pub tones: Vec<(u16, Image)>,
+    pub system: Option<Image>,
+    /// The model the file came from, if it says.
+    pub from: Option<Model>,
 }
 
 /// Writing scenes back to user slots, each checked by reading it back.
@@ -149,22 +184,18 @@ pub struct Restore {
     pub started: Instant,
     /// The scene the AE-30 was on before, to return to afterwards.
     return_to: Option<(u8, u8, u8)>,
-}
-
-impl Restore {
-    /// (scenes finished, scenes to write)
-    pub fn progress(&self) -> (usize, usize) {
-        (self.next, self.items.len())
-    }
-
-    pub fn eta(&self) -> Option<Duration> {
-        let (done, total) = self.progress();
-        (done >= 2).then(|| {
-            self.started
-                .elapsed()
-                .mul_f64((total - done) as f64 / done as f64)
-        })
-    }
+    phase: Phase,
+    /// System settings and tones still to write (before the scenes).
+    system: Option<Image>,
+    from: Option<Model>,
+    tones: Vec<(u16, Image)>,
+    tone_count: usize,
+    /// How the System and tone parts went.
+    pub system_done: Option<SystemJob>,
+    pub tones_done: Option<ToneJob>,
+    /// The Temporary Scene was used for staging scenes.
+    scenes_started: bool,
+    cancelled: bool,
 }
 
 /// Where each scene in a `.syx` file goes: backed-up user scenes return to
@@ -302,6 +333,9 @@ pub struct Editor {
     pub status: Option<(String, Instant, bool)>,
     pub backup: Option<Backup>,
     pub restore: Option<Restore>,
+    /// The tone / System part of a backup or restore, while it runs.
+    tone_job: Option<ToneJob>,
+    sys_job: Option<SystemJob>,
     /// Breath controller value and when it last moved (from the unit's MIDI out).
     pub breath: (u8, Instant),
     pub note: Option<u8>,
@@ -352,6 +386,8 @@ impl Editor {
             status: None,
             backup: None,
             restore: None,
+            tone_job: None,
+            sys_job: None,
             breath: (0, now),
             note: None,
             bend: (0, now),
@@ -465,6 +501,8 @@ impl Editor {
         self.conn = Conn::Offline;
         self.backup = None;
         self.restore = None;
+        self.tone_job = None;
+        self.sys_job = None;
     }
 
     pub fn is_online(&self) -> bool {
@@ -567,6 +605,7 @@ impl Editor {
             self.event(ev, now);
         }
         self.check_backup();
+        self.tone_tick(now);
         // Flush what the events queued.
         if let Some(link) = &mut self.link {
             let _ = link.pump(&mut self.session);
@@ -582,6 +621,9 @@ impl Editor {
             }
         }
         let mut wake = self.session.next_wake(now);
+        if let Some(d) = self.library_wake(now) {
+            wake = Some(wake.map_or(d, |w| w.min(d)));
+        }
         if let Some(d) = self.playlist_tick(now) {
             wake = Some(wake.map_or(d, |w| w.min(d)));
         }
@@ -672,6 +714,7 @@ impl Editor {
                     t if (TAG_TONE + 1..=TAG_TONE + 4).contains(&t) => self.finish_image(t),
                     TAG_BACKUP => self.backup_next(),
                     TAG_RESTORE => self.restore_check(),
+                    TAG_LIB => self.library_read_done(),
                     _ => {}
                 }
             }
@@ -704,12 +747,14 @@ impl Editor {
     fn data(&mut self, addr: Addr, bytes: &[u8], now: Instant) {
         // While restoring, the Temporary Scene is a staging area: don't
         // reload it (that would interleave reads with the writes).
-        let restoring = self.restore.is_some();
+        // A tone backup borrows Part 1 the same way.
+        let restoring = self.restore.is_some() || self.part1_busy();
         if let Some(r) = &mut self.restore {
             if let Some(v) = &mut r.verify {
                 v.apply(addr, bytes);
             }
         }
+        self.library_data(addr, bytes);
         let before = self.current_scene();
         self.setup.apply(addr, bytes);
         if self.setup.is_loaded() && !restoring {
@@ -728,7 +773,10 @@ impl Editor {
                 }
             }
         }
-        for t in &mut self.tones {
+        // While a tone job has Part 1, its Temporary Tone holds other
+        // tones; the editor's copy keeps Part 1's own (put back afterwards).
+        let skip = usize::from(self.part1_busy());
+        for t in self.tones.iter_mut().skip(skip) {
             t.apply(addr, bytes);
         }
         self.system.apply(addr, bytes);
@@ -759,11 +807,7 @@ impl Editor {
         // one fast burst, which can make an AE-20 drop its Bluetooth link.
         // Paced requests also pace the replies.
         let serial = self.session.serial;
-        let gentle = serial
-            || self
-                .link
-                .as_ref()
-                .is_some_and(|l| l.in_label.contains("Bluetooth"));
+        let gentle = self.gentle();
         let img = self.image_mut(tag);
         img.invalidate();
         let area = img.area;
@@ -848,6 +892,10 @@ impl Editor {
     /// shows it ([`Editor::want_tone`]); a scene change then waits for the
     /// scene alone.
     pub fn load_tone(&mut self, part: u8) {
+        if part == 1 && self.part1_busy() {
+            // A tone backup/restore has Part 1; it puts the tone back.
+            return;
+        }
         let tag = TAG_TONE + u64::from(part);
         if self.tone_editable(part) && !self.session.serial {
             self.stream(tag);
@@ -863,6 +911,7 @@ impl Editor {
     pub fn want_tone(&mut self, part: u8) {
         let tag = TAG_TONE + u64::from(part);
         if self.is_online()
+            && !(part == 1 && self.part1_busy())
             && self.tone_editable(part)
             && !self.tones[usize::from(part - 1)].is_loaded()
             && !self.pending.get(&tag).is_some_and(|&n| n > 0)
@@ -1008,8 +1057,21 @@ impl Editor {
         }
     }
 
+    /// While a tone backup/restore has Part 1, its tone can't be edited or
+    /// changed (says so).
+    fn part1_locked(&mut self, t: Target, block: &str) -> bool {
+        let locked = self.part1_busy() && (t == Target::Tone(1) || block == "Perf_part_1");
+        if locked {
+            self.warn("Part 1 is in use by the tone backup/restore until it finishes.");
+        }
+        locked
+    }
+
     /// Change a parameter: locally, on the instrument, and in the undo list.
     pub fn set(&mut self, t: Target, block: &str, p: &Param, value: i32) {
+        if self.part1_locked(t, block) {
+            return;
+        }
         let img = self.image_of(t);
         let Some(i) = img.index(block) else { return };
         let start = p.off as usize;
@@ -1027,6 +1089,9 @@ impl Editor {
 
     /// Write raw bytes into a block (names, tone selection).
     pub fn set_bytes(&mut self, t: Target, block: &str, off: u32, bytes: &[u8], label: &str) {
+        if self.part1_locked(t, block) {
+            return;
+        }
         let img = self.image_of(t);
         let Some(i) = img.index(block) else { return };
         let o = off as usize;
@@ -1101,6 +1166,9 @@ impl Editor {
     // ---- scenes ------------------------------------------------------------
 
     pub fn select_scene(&mut self, msb: u8, lsb: u8, pc: u8) {
+        if self.part1_busy() || self.restore.is_some() {
+            return self.warn("Wait for the backup or restore to finish first.");
+        }
         self.session.select_scene(msb, lsb, pc);
         // Reflect it locally; the reload follows from the Setup change.
         let before = self.current_scene();
@@ -1161,6 +1229,9 @@ impl Editor {
 
     /// Store part `part`'s tone into user tone `idx` (0..512) and point the part at it.
     pub fn save_tone(&mut self, part: u8, idx: u16, name: &str) {
+        if self.part1_busy() {
+            return self.warn("Wait for the tone backup or restore to finish first.");
+        }
         self.rename_tone(part, name);
         self.session.write_tone(part, idx);
         if let Some(t) = &mut self.user_tones {
@@ -1202,6 +1273,9 @@ impl Editor {
     /// Save Tone stores it). Settings the file has no place for keep their
     /// values.
     pub fn import_tone_svz(&mut self, part: u8, path: &Path) {
+        if part == 1 && self.part1_busy() {
+            return self.warn("Wait for the tone backup or restore to finish first.");
+        }
         let p = usize::from(part - 1);
         if !self.tone_editable(part) {
             return self.warn(format!(
@@ -1251,6 +1325,9 @@ impl Editor {
 
     /// Load a `.syx` scene into the Temporary Scene (not stored until saved).
     pub fn import_scene(&mut self, path: &Path) {
+        if self.part1_busy() || self.restore.is_some() {
+            return self.warn("Wait for the backup or restore to finish first.");
+        }
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => return self.warn(format!("Couldn't read {}: {e}", path.display())),
@@ -1280,11 +1357,20 @@ impl Editor {
     /// each by reading it back. Uses the Temporary Scene as a staging area,
     /// so unsaved edits there are lost.
     pub fn start_restore(&mut self, items: Vec<(u16, Image)>) {
-        if items.is_empty() {
-            return self.warn("No scenes to restore.");
+        self.start_restore_with(RestoreWhat {
+            scenes: items,
+            ..RestoreWhat::default()
+        });
+    }
+
+    /// Restore System settings, then user tones, then scenes (which may
+    /// play those tones), each checked by reading it back.
+    pub fn start_restore_with(&mut self, what: RestoreWhat) {
+        if what.scenes.is_empty() && what.tones.is_empty() && what.system.is_none() {
+            return self.warn("Nothing to restore.");
         }
-        if self.backup.is_some() {
-            return self.warn("Wait for the backup to finish first.");
+        if self.library_busy() {
+            return self.warn("Wait for the backup or restore to finish first.");
         }
         let return_to = self
             .setup
@@ -1295,7 +1381,7 @@ impl Editor {
         self.scene_reload = None;
         self.tone_reload = [None; 4];
         self.restore = Some(Restore {
-            items,
+            items: what.scenes,
             next: 0,
             verify: None,
             retried: false,
@@ -1305,19 +1391,98 @@ impl Editor {
             failed: Vec::new(),
             started: Instant::now(),
             return_to,
+            phase: Phase::System,
+            system: what.system,
+            from: what.from,
+            tone_count: what.tones.len(),
+            tones: what.tones,
+            system_done: None,
+            tones_done: None,
+            scenes_started: false,
+            cancelled: false,
         });
+        self.restore_continue();
+    }
+
+    /// Start the next part of the restore: System, tones, scenes.
+    fn restore_continue(&mut self) {
+        let Some(r) = &mut self.restore else { return };
+        if r.phase == Phase::System {
+            if let Some(img) = r.system.take() {
+                let from = r.from;
+                return self.start_system_restore(&img, from);
+            }
+            r.phase = Phase::Tones;
+        }
+        if r.phase == Phase::Tones {
+            if !r.tones.is_empty() {
+                let tones = std::mem::take(&mut r.tones);
+                return self.start_tone_restore(tones);
+            }
+            r.phase = Phase::Scenes;
+        }
         self.restore_next();
     }
 
-    pub fn cancel_restore(&mut self) {
-        if let Some(r) = &self.restore {
-            let done = r.next;
-            self.session.cancel_reads(|t| t != TAG_RESTORE);
-            self.session.abort(TAG_RESTORE);
-            self.pending.remove(&TAG_RESTORE);
-            self.finish_restore();
-            self.warn(format!("Restore stopped after {done} scenes"));
+    fn restore_system_done(&mut self, job: SystemJob) {
+        let Some(r) = &mut self.restore else { return };
+        r.system_done = Some(job);
+        r.phase = Phase::Tones;
+        if r.cancelled {
+            return self.finish_restore();
         }
+        self.restore_continue();
+    }
+
+    fn restore_tones_done(&mut self, job: ToneJob) {
+        let Some(r) = &mut self.restore else { return };
+        let cancelled = r.cancelled || job.cancelled;
+        r.tones_done = Some(job);
+        r.phase = Phase::Scenes;
+        if cancelled {
+            r.cancelled = true;
+            return self.finish_restore();
+        }
+        self.restore_continue();
+    }
+
+    /// (items finished, items in all): System counts as one, then tones, scenes.
+    pub fn restore_progress(&self) -> Option<(usize, usize)> {
+        let r = self.restore.as_ref()?;
+        let sys_total =
+            usize::from(r.system.is_some() || r.system_done.is_some() || self.sys_job.is_some());
+        let sys_done = usize::from(r.system_done.is_some());
+        let tones_done = match (&r.tones_done, &self.tone_job) {
+            (Some(j), _) => j.next,
+            (None, Some(j)) if j.mode == library::Mode::Restore => j.next,
+            _ => 0,
+        };
+        Some((
+            sys_done + tones_done + r.next,
+            sys_total + r.tone_count + r.items.len(),
+        ))
+    }
+
+    pub fn restore_eta(&self) -> Option<Duration> {
+        let r = self.restore.as_ref()?;
+        eta(r.started, self.restore_progress()?, 2)
+    }
+
+    pub fn cancel_restore(&mut self) {
+        let Some(r) = &mut self.restore else { return };
+        r.cancelled = true;
+        if self.part1_busy() {
+            // Finishes once Part 1 is put back.
+            return self.cancel_tones();
+        }
+        self.session
+            .cancel_reads(|t| t != TAG_RESTORE && t != TAG_LIB);
+        self.session.abort(TAG_RESTORE);
+        self.session.abort(TAG_LIB);
+        self.pending.remove(&TAG_RESTORE);
+        self.pending.remove(&TAG_LIB);
+        self.sys_job = None;
+        self.finish_restore();
     }
 
     fn restore_next(&mut self) {
@@ -1325,6 +1490,7 @@ impl Editor {
         let Some((slot, img)) = r.items.get(r.next) else {
             return self.finish_restore();
         };
+        r.scenes_started = true;
         let slot = *slot;
         // 1. Stage the scene in the Temporary Scene.
         let staged = img.retarget(Area::TempScene);
@@ -1397,70 +1563,187 @@ impl Editor {
     fn finish_restore(&mut self) {
         let Some(r) = self.restore.take() else { return };
         let secs = r.started.elapsed().as_secs();
-        if r.failed.is_empty() {
-            let mut notes = Vec::new();
-            if r.patched_bytes > 0 {
+        let dev = self.device_name();
+        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        // What was written.
+        let mut parts = Vec::new();
+        let mut problems = Vec::new();
+        let mut notes = Vec::new();
+        if let Some(s) = &r.system_done {
+            parts.push("System settings".to_string());
+            if let Some(why) = &s.failed {
+                problems.push(format!("System settings didn't read back the same ({why})"));
+            }
+            if s.corrected > 0 {
                 notes.push(format!(
-                    "{} values the {} changed on saving were put back",
-                    r.patched_bytes,
-                    self.device_name()
+                    "{} System values were set by the {dev} itself",
+                    s.corrected
                 ));
             }
-            if r.corrected > 0 {
-                notes.push(format!(
-                    "{} settings of unused effects or out-of-range values were set by the {} itself",
-                    r.corrected,
-                    self.device_name()
+            notes.extend(s.note.clone());
+        }
+        if let Some(t) = &r.tones_done {
+            if let Some(why) = &t.not_started {
+                problems.push(format!("no tones were written: {why}"));
+            } else if t.next > 0 {
+                parts.push(plural(t.next, "tone"));
+            }
+            if let Some((slot, why)) = t.failed.first() {
+                problems.push(format!(
+                    "{} didn't read back the same (first: user tone {}, {why})",
+                    plural(t.failed.len(), "tone"),
+                    slot + 1
                 ));
             }
+            if t.corrected > 0 {
+                notes.push(format!(
+                    "{} tone values were set by the {dev} itself",
+                    t.corrected
+                ));
+            }
+        }
+        if r.next > 0 || r.tone_count + usize::from(r.system_done.is_some()) == 0 {
+            parts.push(plural(r.next, "scene"));
+        }
+        if let Some((slot, why)) = r.failed.first() {
+            problems.push(format!(
+                "{} didn't read back the same (first: {:03}, {why})",
+                plural(r.failed.len(), "scene"),
+                slot + 1
+            ));
+        }
+        if r.patched_bytes > 0 {
+            notes.push(format!(
+                "{} values the {dev} changed on saving were put back",
+                r.patched_bytes
+            ));
+        }
+        if r.corrected > 0 {
+            notes.push(format!(
+                "{} settings of unused effects or out-of-range values were set by the {dev} itself",
+                r.corrected
+            ));
+        }
+        let what = join_and(&parts);
+        if r.cancelled {
+            self.warn(format!(
+                "Restore stopped after {}",
+                if what.is_empty() {
+                    "nothing".into()
+                } else {
+                    what
+                }
+            ));
+        } else if problems.is_empty() {
             let fixed = if notes.is_empty() {
                 String::new()
             } else {
                 format!(" ({})", notes.join("; "))
             };
             self.tell(format!(
-                "Restored and checked {} scenes in {}:{:02}{fixed}",
-                r.next,
+                "Restored and checked {what} in {}:{:02}{fixed}",
                 secs / 60,
                 secs % 60
             ));
         } else {
-            let (slot, why) = &r.failed[0];
-            self.warn(format!(
-                "Restored {} scenes; {} didn't read back the same (first: {:03}, {why})",
-                r.next,
-                r.failed.len(),
-                slot + 1
-            ));
+            self.warn(format!("Restored {what}; {}", problems.join("; ")));
         }
-        // Back to the scene the AE-30 was on (this also reloads the editor).
-        match r.return_to {
-            Some((m, l, p)) => {
-                self.session.select_scene(m, l, p);
-                self.scene_reload = Some(Instant::now() + SETTLE);
+        if r.scenes_started {
+            // Back to the scene the AE-30 was on (this also reloads the editor).
+            match r.return_to {
+                Some((m, l, p)) => {
+                    self.session.select_scene(m, l, p);
+                    self.scene_reload = Some(Instant::now() + SETTLE);
+                }
+                None => self.load_scene(),
             }
-            None => self.load_scene(),
+            self.dirty = false;
         }
-        self.dirty = false;
     }
 
     // ---- backup ------------------------------------------------------------
 
     /// Back up user scenes `want` (0-based) to `path`.
     pub fn start_backup(&mut self, path: std::path::PathBuf, want: Vec<u16>) {
-        if want.is_empty() {
-            return self.warn("No scenes to back up.");
+        self.start_backup_with(
+            path,
+            BackupWhat {
+                scenes: want,
+                ..BackupWhat::default()
+            },
+        );
+    }
+
+    /// Back up System settings, user tones and user scenes (as chosen) to
+    /// one `.syx` file.
+    pub fn start_backup_with(&mut self, path: std::path::PathBuf, what: BackupWhat) {
+        if what.scenes.is_empty() && !what.tones && !what.system {
+            return self.warn("Nothing to back up.");
+        }
+        if self.library_busy() {
+            return self.warn("Wait for the backup or restore to finish first.");
         }
         self.backup = Some(Backup {
             path,
-            want,
+            want: what.scenes,
+            tones: what.tones,
+            system: what.system,
+            phase: Phase::System,
+            tone_images: Vec::new(),
+            tone_failed: Vec::new(),
+            tone_note: None,
+            system_image: None,
+            cancelled: false,
             images: vec![None; 600],
             start: None,
             block_mode: false,
             gave_up: Vec::new(),
             started: Instant::now(),
         });
+        self.backup_continue();
+    }
+
+    /// Start the next part of the backup: System, tones, scenes.
+    fn backup_continue(&mut self) {
+        let Some(b) = &mut self.backup else { return };
+        if b.phase == Phase::System {
+            if b.system {
+                return self.start_system_backup();
+            }
+            b.phase = Phase::Tones;
+        }
+        if b.phase == Phase::Tones {
+            if b.tones {
+                return self.start_tone_backup();
+            }
+            b.phase = Phase::Scenes;
+        }
+        if b.want.is_empty() {
+            return self.finish_backup();
+        }
         self.backup_next();
+    }
+
+    fn backup_system_done(&mut self, job: SystemJob) {
+        let Some(b) = &mut self.backup else { return };
+        if job.image.blocks.iter().any(|b| b.is_loaded()) {
+            b.system_image = Some(job.image);
+        }
+        b.phase = Phase::Tones;
+        self.backup_continue();
+    }
+
+    fn backup_tones_done(&mut self, job: ToneJob) {
+        let Some(b) = &mut self.backup else { return };
+        if job.cancelled || b.cancelled {
+            self.backup = None;
+            return self.tell("Backup cancelled");
+        }
+        b.tone_images = job.got;
+        b.tone_failed = job.failed;
+        b.tone_note = job.not_started;
+        b.phase = Phase::Scenes;
+        self.backup_continue();
     }
 
     /// The user scenes that have names other than INIT SCENE.
@@ -1473,11 +1756,69 @@ impl Editor {
             .collect()
     }
 
+    /// How many user tones a backup reads: the named ones, or all 512 when
+    /// names can't be read on this link (None until the names are in).
+    pub fn tones_to_back_up(&self) -> Option<usize> {
+        let names = self.user_tones.as_ref()?;
+        if self.tone_names_unknown {
+            return Some(usize::from(USER_TONES));
+        }
+        Some(
+            names
+                .iter()
+                .filter(|n| !n.trim().is_empty() && n.trim() != "INIT TONE")
+                .count(),
+        )
+    }
+
+    /// (items finished, items in all): System counts as one, then tones, scenes.
+    pub fn backup_progress(&self) -> Option<(usize, usize)> {
+        let b = self.backup.as_ref()?;
+        let (sd, st) = b.progress();
+        let sys = (
+            usize::from(b.system && b.phase > Phase::System),
+            usize::from(b.system),
+        );
+        let tones = match b.phase {
+            _ if !b.tones => (0, 0),
+            Phase::System => (0, self.tones_to_back_up().unwrap_or(0)),
+            Phase::Tones => match &self.tone_job {
+                Some(j) if j.progress().1 > 0 => j.progress(),
+                _ => (0, self.tones_to_back_up().unwrap_or(0)),
+            },
+            Phase::Scenes => {
+                let n = b.tone_images.len() + b.tone_failed.len();
+                (n, n)
+            }
+        };
+        let scenes = if b.phase == Phase::Scenes {
+            (sd, st)
+        } else {
+            (0, st)
+        };
+        Some((sys.0 + tones.0 + scenes.0, sys.1 + tones.1 + scenes.1))
+    }
+
+    pub fn backup_eta(&self) -> Option<Duration> {
+        let b = self.backup.as_ref()?;
+        eta(b.started, self.backup_progress()?, 3)
+    }
+
     pub fn cancel_backup(&mut self) {
+        let Some(b) = &mut self.backup else { return };
+        b.cancelled = true;
+        if self.part1_busy() {
+            // Finishes once Part 1 is put back.
+            return self.cancel_tones();
+        }
         self.backup = None;
-        self.session.cancel_reads(|t| t != TAG_BACKUP);
+        self.sys_job = None;
+        self.session
+            .cancel_reads(|t| t != TAG_BACKUP && t != TAG_LIB);
         self.session.abort(TAG_BACKUP);
+        self.session.abort(TAG_LIB);
         self.pending.remove(&TAG_BACKUP);
+        self.pending.remove(&TAG_LIB);
         self.tell("Backup cancelled");
     }
 
@@ -1486,6 +1827,9 @@ impl Editor {
     /// skipped and reported.
     fn backup_next(&mut self) {
         let Some(b) = &mut self.backup else { return };
+        if b.phase != Phase::Scenes {
+            return;
+        }
         let Some(n) = b.next_missing() else {
             return self.finish_backup();
         };
@@ -1511,7 +1855,7 @@ impl Editor {
         if self
             .backup
             .as_ref()
-            .is_some_and(|b| b.next_missing().is_none())
+            .is_some_and(|b| b.phase == Phase::Scenes && b.next_missing().is_none())
         {
             self.session.abort(TAG_BACKUP);
             self.pending.remove(&TAG_BACKUP);
@@ -1530,24 +1874,83 @@ impl Editor {
                 scenes.push(img.clone());
             }
         }
-        let bytes = syx::backup_to_syx(&scenes, self.session.device);
+        let id = match &self.conn {
+            Conn::Online(id) => Some(id.clone()),
+            _ => None,
+        };
+        let bytes = syx::backup_file(
+            id.as_ref(),
+            b.system_image.as_ref(),
+            &b.tone_images,
+            &scenes,
+            self.session.device,
+        );
         let secs = b.started.elapsed().as_secs();
+        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let mut parts = Vec::new();
+        if b.system_image.is_some() {
+            parts.push("System settings".to_string());
+        }
+        if b.tones {
+            parts.push(plural(b.tone_images.len(), "user tone"));
+        }
+        if !b.want.is_empty() {
+            parts.push(plural(scenes.len(), "user scene"));
+        }
+        let mut problems = Vec::new();
+        if b.system && b.system_image.is_none() {
+            problems.push("the System settings couldn't be read".to_string());
+        }
+        if let Some(why) = &b.tone_note {
+            problems.push(format!("no tones were read: {why}"));
+        }
+        if let Some((slot, why)) = b.tone_failed.first() {
+            problems.push(format!(
+                "{} couldn't be read (first: user tone {}, {why})",
+                plural(b.tone_failed.len(), "tone"),
+                slot + 1
+            ));
+        }
+        if let Some(n) = b.gave_up.first() {
+            problems.push(format!(
+                "{} couldn't be read completely (first: {:03})",
+                plural(b.gave_up.len(), "scene"),
+                n + 1
+            ));
+        }
         match std::fs::write(&b.path, bytes) {
-            Ok(()) if b.gave_up.is_empty() => self.tell(format!(
-                "Backed up {} user scenes to {} in {}:{:02}",
-                scenes.len(),
+            Ok(()) if problems.is_empty() => self.tell(format!(
+                "Backed up {} to {} in {}:{:02}",
+                join_and(&parts),
                 b.path.display(),
                 secs / 60,
                 secs % 60
             )),
             Ok(()) => self.warn(format!(
-                "Backed up to {}, but {} scenes couldn't be read completely (first: {:03})",
+                "Backed up to {}, but {}",
                 b.path.display(),
-                b.gave_up.len(),
-                b.gave_up[0] + 1
+                problems.join("; ")
             )),
             Err(e) => self.warn(format!("Couldn't write {}: {e}", b.path.display())),
         }
+    }
+}
+
+/// Estimated time left once `min` items are done.
+fn eta(started: Instant, (done, total): (usize, usize), min: usize) -> Option<Duration> {
+    (done >= min && total >= done).then(|| {
+        started
+            .elapsed()
+            .mul_f64((total - done) as f64 / done as f64)
+    })
+}
+
+/// "a", "a and b", "a, b and c".
+fn join_and(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [a] => a.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 

@@ -80,11 +80,21 @@ pub struct SaveScene {
     pub name: String,
 }
 
-/// The Restore Scenes window: what a chosen `.syx` file holds and where it goes.
+/// The Restore window: what a chosen `.syx` file holds and where it goes.
 pub struct RestoreUi {
     pub file: String,
     pub scenes: Vec<(aerophone_core::Area, aerophone_core::Image)>,
     pub selected: Vec<bool>,
+    /// User tones (slot, tone) and System settings in the file.
+    pub tones: Vec<(u16, aerophone_core::Image)>,
+    pub system: Option<aerophone_core::Image>,
+    pub model: Option<aerophone_core::sysex::Model>,
+    /// What to restore.
+    pub do_scenes: bool,
+    pub do_tones: bool,
+    pub do_system: bool,
+    /// Asking to confirm the System settings.
+    pub confirm: bool,
     /// Put backed-up user scenes back in their own slots.
     pub original: bool,
     /// Otherwise, the first slot (0-based).
@@ -115,6 +125,11 @@ pub struct View {
     pub lib_search: String,
     pub port: Option<String>,
     pub backup_choice: bool,
+    /// Backup dialog: what to include.
+    pub backup_scenes: bool,
+    pub backup_all_scenes: bool,
+    pub backup_tones: bool,
+    pub backup_system: bool,
     pub restore: Option<RestoreUi>,
     pub about: bool,
     pub prefs: bool,
@@ -162,6 +177,10 @@ impl Default for View {
             lib_search: String::new(),
             port: None,
             backup_choice: false,
+            backup_scenes: true,
+            backup_all_scenes: false,
+            backup_tones: true,
+            backup_system: true,
             restore: None,
             about: false,
             prefs: false,
@@ -804,21 +823,23 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    online && self.ed.backup.is_none(),
+                    online && !self.ed.library_busy(),
                     egui::Button::new("Back Up…"),
                 )
-                .on_hover_text("Save your user scenes to one .syx file")
+                .on_hover_text(
+                    "Save your user scenes, user tones and System settings to one .syx file",
+                )
                 .clicked()
             {
                 run = Some(Command::Backup);
             }
             if ui
                 .add_enabled(
-                    online && self.ed.backup.is_none() && self.ed.restore.is_none(),
+                    online && !self.ed.library_busy(),
                     egui::Button::new("Restore…"),
                 )
                 .on_hover_text(format!(
-                    "Write scenes from a .syx backup back to the {}",
+                    "Write scenes, tones or System settings from a .syx backup back to the {}",
                     self.ed.device_name()
                 ))
                 .clicked()
@@ -1283,13 +1304,12 @@ impl App {
             if self.ed.is_loading() {
                 ui.spinner();
             }
-            let job = if let Some(b) = &self.ed.backup {
-                Some(("Backup", b.progress(), b.eta(), true))
+            let job = if let Some(p) = self.ed.backup_progress() {
+                Some(("Backup", p, self.ed.backup_eta(), true))
             } else {
                 self.ed
-                    .restore
-                    .as_ref()
-                    .map(|r| ("Restoring", r.progress(), r.eta(), false))
+                    .restore_progress()
+                    .map(|p| ("Restoring", p, self.ed.restore_eta(), false))
             };
             if let Some((what, (done, total), eta, backup)) = job {
                 let eta = eta
@@ -1573,14 +1593,20 @@ impl App {
                     .warn(format!("Couldn't read {}: {e}", path.display()))
             }
         };
-        let scenes: Vec<_> = aerophone_core::syx::scenes_from_syx(&bytes)
+        let file = aerophone_core::syx::read_backup(&bytes);
+        if !file.tones.is_empty() && self.ed.user_tones.is_none() {
+            // To say which tones a restore would replace.
+            self.ed.load_user_tones();
+        }
+        let scenes: Vec<_> = file
+            .scenes
             .into_iter()
             .filter(|(_, img)| img.is_loaded())
             .collect();
-        if scenes.is_empty() {
-            return self
-                .ed
-                .warn("That file has no complete Aerophone scenes in it.");
+        if scenes.is_empty() && file.tones.is_empty() && file.system.is_none() {
+            return self.ed.warn(
+                "That file has no complete Aerophone scenes, tones or System settings in it.",
+            );
         }
         let original = scenes
             .iter()
@@ -1597,7 +1623,15 @@ impl App {
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             selected: vec![true; scenes.len()],
+            do_scenes: !scenes.is_empty(),
+            do_tones: !file.tones.is_empty(),
+            // Global settings: only when asked for.
+            do_system: false,
+            confirm: false,
             scenes,
+            tones: file.tones,
+            system: file.system,
+            model: file.model,
             original,
             start,
         });
@@ -1609,6 +1643,7 @@ impl App {
         };
         let mut close = false;
         let mut go = false;
+        let dev = self.ed.device_name();
         // Where each selected scene would go.
         let targets: Vec<Option<u16>> = {
             let mut k = 0u16;
@@ -1616,7 +1651,7 @@ impl App {
                 .iter()
                 .zip(&st.selected)
                 .map(|((area, _), &sel)| {
-                    if !sel {
+                    if !sel || !st.do_scenes {
                         return None;
                     }
                     let t = match (st.original, area) {
@@ -1629,7 +1664,7 @@ impl App {
                 .collect()
         };
         let count = targets.iter().flatten().count();
-        let overflow = st.selected.iter().filter(|&&s| s).count() > count;
+        let overflow = st.do_scenes && st.selected.iter().filter(|&&s| s).count() > count;
         let overwrites = targets
             .iter()
             .flatten()
@@ -1642,106 +1677,310 @@ impl App {
             .scenes
             .iter()
             .all(|(a, _)| matches!(a, aerophone_core::Area::UserScene(_)));
+        // User tones there now with other names (when the names are known).
+        let names_unknown = self.ed.tone_names_unknown;
+        let tone_names = self.ed.user_tones.as_ref().filter(|_| !names_unknown);
+        let tone_overwrites = tone_names.map(|names| {
+            st.tones
+                .iter()
+                .filter(|(n, img)| {
+                    let old = names[usize::from(*n)].trim();
+                    !old.is_empty()
+                        && old != "INIT TONE"
+                        && Some(old) != img.scene_name().as_deref().map(str::trim)
+                })
+                .count()
+        });
+        let tones = if st.do_tones { st.tones.len() } else { 0 };
+        let system = st.do_system && st.system.is_some();
+        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let from = st.model.map(|m| match m {
+            aerophone_core::sysex::Model::Ae20 => "AE-20",
+            _ => "AE-30",
+        });
+        let mut holds = Vec::new();
+        if !st.scenes.is_empty() {
+            holds.push(plural(st.scenes.len(), "scene"));
+        }
+        if !st.tones.is_empty() {
+            holds.push(plural(st.tones.len(), "user tone"));
+        }
+        if st.system.is_some() {
+            holds.push("System settings".to_string());
+        }
+        // In the order they're written.
+        let mut label_parts = Vec::new();
+        if system {
+            label_parts.push("System".to_string());
+        }
+        if tones > 0 {
+            label_parts.push(plural(tones, "Tone"));
+        }
+        if count > 0 {
+            label_parts.push(plural(count, "Scene"));
+        }
+        let label = format!("Restore {}", label_parts.join(" + "));
+        let anything = !label_parts.is_empty();
         egui::Modal::new(egui::Id::unique("restore")).show(ctx, |ui| {
             let pal = palette(ui);
             ui.set_width(560.0);
-            ui.label(theme::title("Restore Scenes", 19.0));
-            ui.label(
-                RichText::new(format!("{} — {} scenes", st.file, st.scenes.len())).color(pal.weak),
-            );
-            ui.add_space(8.0);
-            if can_original {
-                ui.radio_value(&mut st.original, true, "Put each scene back in its own slot");
-            }
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut st.original, false, "Place them one after another from");
-                let mut slot = i32::from(st.start) + 1;
-                ui.add_enabled(
-                    !st.original,
-                    egui::DragValue::new(&mut slot)
-                        .range(1..=600)
-                        .custom_formatter(|v, _| {
-                            let n = v as u16 - 1;
-                            format!("U{:02}-{:02}", n / 50 + 1, n % 50 + 1)
-                        })
-                        .custom_parser(|t| {
-                            let t = t.trim().trim_start_matches(['U', 'u']);
-                            match t.split_once('-') {
-                                Some((b, s)) => {
-                                    let (b, s): (f64, f64) = (b.parse().ok()?, s.parse().ok()?);
-                                    Some((b - 1.0) * 50.0 + s)
-                                }
-                                None => t.parse().ok(),
-                            }
-                        }),
-                );
-                st.start = (slot - 1).clamp(0, 599) as u16;
-            });
-            if !can_original {
-                st.original = false;
-            }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.small_button("Select all").clicked() {
-                    st.selected.iter_mut().for_each(|s| *s = true);
+            if st.confirm {
+                ui.label(theme::title("Restore System Settings?", 19.0));
+                ui.add_space(6.0);
+                ui.label(format!(
+                    "This replaces the {dev}'s System settings (tuning, fingering, controller \
+                     assigns, favorites, MIDI and display settings) with the ones in \"{}\" and \
+                     stores them at once.",
+                    st.file
+                ));
+                if let Some(f) = from.filter(|f| *f != dev) {
+                    ui.label(
+                        RichText::new(format!(
+                            "The file comes from an {f}: settings for the Thumb Pad and Motion \
+                             controller (AE-30 only) are left as they are."
+                        ))
+                        .color(pal.amber),
+                    );
                 }
-                if ui.small_button("Select none").clicked() {
-                    st.selected.iter_mut().for_each(|s| *s = false);
-                }
-            });
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
-                .auto_shrink([false, false])
-                .show_rows(ui, 24.0, st.scenes.len(), |ui, range| {
-                    for i in range {
-                        ui.horizontal(|ui| {
-                            ui.set_height(24.0);
-                            ui.checkbox(&mut st.selected[i], "");
-                            let name = st.scenes[i].1.scene_name().unwrap_or_default();
-                            match targets[i] {
-                                Some(t) => {
-                                    let old = &self.ed.user_names[usize::from(t)];
-                                    let empty = old.is_empty() || old == "INIT SCENE";
-                                    ui.label(
-                                        RichText::new(format!("U{:02}-{:02}", t / 50 + 1, t % 50 + 1))
-                                            .color(pal.accent),
-                                    );
-                                    ui.label(&name);
-                                    let note = if empty {
-                                        RichText::new("into an empty slot").size(11.5).color(pal.weak)
-                                    } else if *old == name {
-                                        RichText::new("same name there now").size(11.5).color(pal.weak)
-                                    } else {
-                                        RichText::new(format!("replaces \"{old}\"")).size(11.5).color(pal.amber)
-                                    };
-                                    ui.label(note);
-                                }
-                                None => {
-                                    ui.label(RichText::new(&name).color(pal.weak));
-                                }
-                            }
-                        });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.add(theme::primary(ui, &label)).clicked() {
+                        go = true;
+                    }
+                    if ui.button("Back").clicked() {
+                        st.confirm = false;
                     }
                 });
-            ui.add_space(6.0);
-            if overflow {
-                ui.label(RichText::new("Some scenes don't fit before U12-50 and will be skipped.").color(pal.amber));
+                return;
             }
-            let mut warn = format!(
-                "This writes {count} scene{} to the {}",
-                if count == 1 { "" } else { "s" },
-                self.ed.device_name()
+            ui.label(theme::title("Restore", 19.0));
+            ui.label(
+                RichText::new(format!(
+                    "{} — {}{}",
+                    st.file,
+                    holds.join(", "),
+                    from.map(|f| format!(" (from an {f})")).unwrap_or_default()
+                ))
+                .color(pal.weak),
             );
-            if overwrites > 0 {
-                warn += &format!(", replacing {overwrites} named scene{}", if overwrites == 1 { "" } else { "s" });
+            ui.add_space(8.0);
+            if !st.scenes.is_empty() {
+                ui.checkbox(
+                    &mut st.do_scenes,
+                    RichText::new(format!("User scenes ({})", st.scenes.len())).strong(),
+                );
             }
-            warn += ". Each one is read back and checked. The current scene's unsaved edits are lost. About 3 seconds per scene.";
-            ui.label(RichText::new(warn).size(12.0).color(if overwrites > 0 { pal.amber } else { pal.weak }));
+            if st.do_scenes && !st.scenes.is_empty() {
+                ui.indent("scenes", |ui| {
+                    if can_original {
+                        ui.radio_value(
+                            &mut st.original,
+                            true,
+                            "Put each scene back in its own slot",
+                        );
+                    }
+                    ui.horizontal(|ui| {
+                        ui.radio_value(
+                            &mut st.original,
+                            false,
+                            "Place them one after another from",
+                        );
+                        let mut slot = i32::from(st.start) + 1;
+                        ui.add_enabled(
+                            !st.original,
+                            egui::DragValue::new(&mut slot)
+                                .range(1..=600)
+                                .custom_formatter(|v, _| {
+                                    let n = v as u16 - 1;
+                                    format!("U{:02}-{:02}", n / 50 + 1, n % 50 + 1)
+                                })
+                                .custom_parser(|t| {
+                                    let t = t.trim().trim_start_matches(['U', 'u']);
+                                    match t.split_once('-') {
+                                        Some((b, s)) => {
+                                            let (b, s): (f64, f64) =
+                                                (b.parse().ok()?, s.parse().ok()?);
+                                            Some((b - 1.0) * 50.0 + s)
+                                        }
+                                        None => t.parse().ok(),
+                                    }
+                                }),
+                        );
+                        st.start = (slot - 1).clamp(0, 599) as u16;
+                    });
+                    if !can_original {
+                        st.original = false;
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Select all").clicked() {
+                            st.selected.iter_mut().for_each(|s| *s = true);
+                        }
+                        if ui.small_button("Select none").clicked() {
+                            st.selected.iter_mut().for_each(|s| *s = false);
+                        }
+                    });
+                    let height = if st.tones.is_empty() && st.system.is_none() {
+                        320.0
+                    } else {
+                        220.0
+                    };
+                    egui::ScrollArea::vertical()
+                        .max_height(height)
+                        .auto_shrink([false, true])
+                        .show_rows(ui, 24.0, st.scenes.len(), |ui, range| {
+                            for i in range {
+                                ui.horizontal(|ui| {
+                                    ui.set_height(24.0);
+                                    ui.checkbox(&mut st.selected[i], "");
+                                    let name = st.scenes[i].1.scene_name().unwrap_or_default();
+                                    match targets[i] {
+                                        Some(t) => {
+                                            let old = &self.ed.user_names[usize::from(t)];
+                                            let empty = old.is_empty() || old == "INIT SCENE";
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "U{:02}-{:02}",
+                                                    t / 50 + 1,
+                                                    t % 50 + 1
+                                                ))
+                                                .color(pal.accent),
+                                            );
+                                            ui.label(&name);
+                                            let note = if empty {
+                                                RichText::new("into an empty slot")
+                                                    .size(11.5)
+                                                    .color(pal.weak)
+                                            } else if *old == name {
+                                                RichText::new("same name there now")
+                                                    .size(11.5)
+                                                    .color(pal.weak)
+                                            } else {
+                                                RichText::new(format!("replaces \"{old}\""))
+                                                    .size(11.5)
+                                                    .color(pal.amber)
+                                            };
+                                            ui.label(note);
+                                        }
+                                        None => {
+                                            ui.label(RichText::new(&name).color(pal.weak));
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                });
+                ui.add_space(6.0);
+            }
+            if !st.tones.is_empty() {
+                ui.checkbox(
+                    &mut st.do_tones,
+                    RichText::new(format!("User tones ({})", st.tones.len())).strong(),
+                );
+                ui.indent("tones", |ui| {
+                    let first: Vec<String> = st
+                        .tones
+                        .iter()
+                        .take(4)
+                        .map(|(n, img)| {
+                            format!("{} {}", n + 1, img.scene_name().unwrap_or_default())
+                        })
+                        .collect();
+                    let more = if st.tones.len() > 4 { ", …" } else { "" };
+                    ui.label(
+                        RichText::new(format!(
+                            "Back to their own slots: {}{more}",
+                            first.join(", ")
+                        ))
+                        .size(12.0)
+                        .color(pal.weak),
+                    );
+                    let note = match tone_overwrites {
+                        Some(0) => RichText::new("No tones with other names are replaced.")
+                            .color(pal.weak),
+                        Some(n) => RichText::new(format!(
+                            "Replaces {} with other names.",
+                            plural(n, "user tone")
+                        ))
+                        .color(pal.amber),
+                        None if names_unknown => RichText::new(
+                            "The names of the tones there now can't be read over this connection.",
+                        )
+                        .color(pal.weak),
+                        None => RichText::new("Reading the names of the tones there now…")
+                            .color(pal.weak),
+                    };
+                    ui.label(note.size(12.0));
+                });
+                ui.add_space(6.0);
+            }
+            if st.system.is_some() {
+                ui.checkbox(
+                    &mut st.do_system,
+                    RichText::new("System settings").strong(),
+                );
+                ui.indent("system", |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Global settings: tuning, fingering, controller assigns, favorites, \
+                             MIDI, display. Asks again before writing.",
+                        )
+                        .size(12.0)
+                        .color(if st.do_system { pal.amber } else { pal.weak }),
+                    );
+                });
+                ui.add_space(6.0);
+            }
+            if overflow {
+                ui.label(
+                    RichText::new("Some scenes don't fit before U12-50 and will be skipped.")
+                        .color(pal.amber),
+                );
+            }
+            let mut what = Vec::new();
+            if system {
+                what.push("System settings".to_string());
+            }
+            if tones > 0 {
+                what.push(plural(tones, "user tone"));
+            }
+            if count > 0 {
+                let mut s = plural(count, "scene");
+                if overwrites > 0 {
+                    s += &format!(" (replacing {overwrites} named)");
+                }
+                what.push(s);
+            }
+            if anything {
+                let mut warn = format!(
+                    "This writes {} to the {dev}, in that order, and reads each back to check it.",
+                    what.join(", ")
+                );
+                if tones > 0 {
+                    warn += " Tones go through Part 1; its tone and unsaved edits are put back afterwards.";
+                }
+                if count > 0 {
+                    warn += " The current scene's unsaved edits are lost.";
+                }
+                let secs = count * 3 + tones * 2 + usize::from(system) * 5;
+                warn += &format!(" About {}.", duration_words(secs));
+                ui.label(RichText::new(warn).size(12.0).color(
+                    if overwrites > 0 || tone_overwrites.unwrap_or(0) > 0 || system {
+                        pal.amber
+                    } else {
+                        pal.weak
+                    },
+                ));
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let label = format!("Restore {count} Scene{}", if count == 1 { "" } else { "s" });
-                if ui.add_enabled(count > 0, theme::primary(ui, &label)).clicked() {
-                    go = true;
+                let text = if anything { label.as_str() } else { "Restore" };
+                if ui.add_enabled(anything, theme::primary(ui, text)).clicked() {
+                    if system {
+                        st.confirm = true;
+                    } else {
+                        go = true;
+                    }
                 }
                 if ui.button("Cancel").clicked() {
                     close = true;
@@ -1750,13 +1989,18 @@ impl App {
         });
         if go {
             let st = self.view.restore.take().unwrap();
-            let items: Vec<(u16, aerophone_core::Image)> = st
+            let scenes: Vec<(u16, aerophone_core::Image)> = st
                 .scenes
                 .into_iter()
                 .zip(targets)
                 .filter_map(|((_, img), t)| t.map(|t| (t, img)))
                 .collect();
-            self.ed.start_restore(items);
+            self.ed.start_restore_with(crate::editor::RestoreWhat {
+                scenes,
+                tones: if st.do_tones { st.tones } else { Vec::new() },
+                system: if st.do_system { st.system } else { None },
+                from: st.model,
+            });
         } else if close {
             self.view.restore = None;
         }
@@ -1767,51 +2011,111 @@ impl App {
             return;
         }
         let named = self.ed.named_scenes();
-        let mut choice: Option<Vec<u16>> = None;
+        let tone_count = self.ed.tones_to_back_up();
+        let unknown = self.ed.tone_names_unknown;
+        let dev = self.ed.device_name();
+        // Rough seconds per item; Bluetooth is slower.
+        let slow = self.ed.port_name().is_some_and(|p| p.contains("Bluetooth"));
+        let per_tone = if slow { 3.0 } else { 1.2 };
+        let mut go = false;
         let mut close = false;
+        let v = &mut self.view;
         egui::Modal::new(egui::Id::unique("backup")).show(ctx, |ui| {
             let pal = palette(ui);
-            ui.set_width(420.0);
-            ui.label(theme::title("Back Up User Scenes", 19.0));
+            ui.set_width(460.0);
+            ui.label(theme::title("Back Up", 19.0));
             ui.label(
-                RichText::new(
-                    "The AE-30 sends stored scenes slowly (about 1.3 seconds each). You can keep \
-                     playing with the editor while it runs.",
-                )
+                RichText::new(format!(
+                    "Everything chosen goes into one .syx file. The {dev} sends stored scenes \
+                     and tones slowly; you can keep playing with the editor while it runs."
+                ))
                 .size(12.0)
                 .color(pal.weak),
             );
             ui.add_space(8.0);
-            let mins = |n: usize| (n as f32 * 1.3 / 60.0).ceil() as usize;
-            if ui
-                .add(theme::primary(
-                    ui,
-                    &format!(
-                        "My scenes: {} named (~{} min)",
-                        named.len(),
-                        mins(named.len())
-                    ),
-                ))
-                .on_hover_text("Skips slots called INIT SCENE")
-                .clicked()
-            {
-                choice = Some(named.clone());
-            }
-            if ui
-                .button(format!("All 600 scenes (~{} min)", mins(600)))
-                .clicked()
-            {
-                choice = Some((0..600).collect());
-            }
+            ui.checkbox(&mut v.backup_scenes, RichText::new("User scenes").strong());
+            ui.indent("scenes", |ui| {
+                ui.add_enabled_ui(v.backup_scenes, |ui| {
+                    ui.radio_value(
+                        &mut v.backup_all_scenes,
+                        false,
+                        format!("My scenes: {} named (skips INIT SCENE)", named.len()),
+                    );
+                    ui.radio_value(&mut v.backup_all_scenes, true, "All 600 scenes");
+                });
+            });
             ui.add_space(4.0);
-            if ui.button("Cancel").clicked() {
-                close = true;
+            let tones_text = match tone_count {
+                None => "User tones (reading their names…)".to_string(),
+                Some(n) if unknown => {
+                    format!("User tones: all {n} slots (names can't be read over this connection)")
+                }
+                Some(n) => format!("User tones: {n} named (skips INIT TONE)"),
+            };
+            ui.checkbox(&mut v.backup_tones, RichText::new(tones_text).strong());
+            ui.indent("tones", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Read one at a time through Part 1; its tone and unsaved edits are put \
+                         back afterwards.",
+                    )
+                    .size(12.0)
+                    .color(pal.weak),
+                );
+            });
+            ui.add_space(4.0);
+            ui.checkbox(
+                &mut v.backup_system,
+                RichText::new("System settings").strong(),
+            );
+            ui.add_space(8.0);
+            let scenes = match (v.backup_scenes, v.backup_all_scenes) {
+                (false, _) => 0,
+                (true, true) => 600,
+                (true, false) => named.len(),
+            };
+            let tones = if v.backup_tones {
+                tone_count.unwrap_or(0)
+            } else {
+                0
+            };
+            let secs = scenes as f32 * 1.3
+                + tones as f32 * per_tone
+                + if v.backup_system { 5.0 } else { 0.0 };
+            let nothing = scenes == 0 && !v.backup_tones && !v.backup_system;
+            if !nothing {
+                ui.label(
+                    RichText::new(format!("About {}.", duration_words(secs.ceil() as usize)))
+                        .size(12.0)
+                        .color(pal.weak),
+                );
+                ui.add_space(4.0);
             }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!nothing, theme::primary(ui, "Back Up…"))
+                    .clicked()
+                {
+                    go = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
         });
-        if let Some(want) = choice {
+        if go {
             close = true;
-            if let Some(path) = files::save_syx("AE-30 user scenes.syx") {
-                self.ed.start_backup(path, want);
+            let what = crate::editor::BackupWhat {
+                scenes: match (self.view.backup_scenes, self.view.backup_all_scenes) {
+                    (false, _) => Vec::new(),
+                    (true, true) => (0..600).collect(),
+                    (true, false) => named,
+                },
+                tones: self.view.backup_tones,
+                system: self.view.backup_system,
+            };
+            if let Some(path) = files::save_syx(&format!("{dev} backup.syx")) {
+                self.ed.start_backup_with(path, what);
             }
         }
         if close {
@@ -2241,6 +2545,19 @@ impl App {
             {
                 self.open_save();
             }
+            let dialog = std::env::var("AE30_DIALOG");
+            if dialog.as_deref() == Ok("backup")
+                && !self.view.backup_choice
+                && self.ed.scene.is_loaded()
+            {
+                self.run_command(ctx, Command::Backup);
+            }
+            if dialog.as_deref() == Ok("confirm") {
+                if let Some(st) = &mut self.view.restore {
+                    st.do_system = st.system.is_some();
+                    st.confirm = st.do_system;
+                }
+            }
         }
         let Some((path, at, requested)) = &mut self.shot else {
             return;
@@ -2281,6 +2598,15 @@ impl App {
             }
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+    }
+}
+
+/// "40 seconds", "about 3 minutes" style durations for the dialogs.
+fn duration_words(secs: usize) -> String {
+    match secs {
+        0..=59 => format!("{} seconds", secs.max(5).div_ceil(5) * 5),
+        60..=119 => "a minute or two".into(),
+        _ => format!("{} minutes", secs.div_ceil(60)),
     }
 }
 

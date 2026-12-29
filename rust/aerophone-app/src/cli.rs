@@ -23,11 +23,18 @@ USAGE:
   aerophoneeditor scene                         read the whole Temporary Scene, list its settings
   aerophoneeditor names [user|preset]           list scene names
   aerophoneeditor read AA BB CC DD SIZE         hex-dump bytes (address and plain size in hex)
-  aerophoneeditor backup FILE.syx [FIRST LAST]  save user scenes FIRST..LAST (1-600) to a .syx file
-  aerophoneeditor restore FILE.syx [SLOT] [--yes]
+  aerophoneeditor backup FILE.syx [FIRST LAST] [--tones] [--system] [--no-scenes]
+                                         save user scenes FIRST..LAST (1-600) to a .syx file;
+                                         --tones adds the named user tones (all 512 if names
+                                         can't be read), --system the System settings
+  aerophoneeditor restore FILE.syx [SLOT] [--tones] [--system] [--no-scenes] [--yes]
                                          write a backup's scenes back to their user slots (or
                                          one after another from SLOT, 1-600) and check each;
-                                         without --yes, only shows what would be written
+                                         --tones / --system also write its user tones / System
+                                         settings (first); without --yes, only shows what
+                                         would be written
+  aerophoneeditor library-test [FILE.syx]       demo mode: back up tones + System, change them,
+                                         restore, check (no instrument needed)
   aerophoneeditor stream-test                   time reading one scene with a single request
   aerophoneeditor tone-dump [PART]              every parameter of a part's Temporary Tone
                                          (block, offset, name, value; tab-separated)
@@ -53,6 +60,7 @@ pub fn run(cmd: &str, args: &[String], port: Option<&str>) -> Result<(), String>
         "backup" => backup(port, args),
         "stream-test" => stream_test(&hints, args),
         "editor-test" => editor_test(port),
+        "library-test" => library_test(args.first()),
         "edit-test" => edit_test(&hints),
         "playlist-test" => playlist_test(port, args),
         "stream-log" => stream_log(&hints, args),
@@ -564,17 +572,24 @@ fn edit_test(hints: &[&str]) -> Result<(), String> {
 
 /// Back up user scenes FIRST..=LAST (1-based) with the editor's backup code.
 fn backup(port: Option<&str>, args: &[String]) -> Result<(), String> {
-    use crate::editor::{Conn, Editor};
-    let file = args
-        .first()
-        .ok_or("usage: aerophoneeditor backup FILE.syx [FIRST LAST]")?;
+    use crate::editor::{BackupWhat, Conn, Editor};
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let (tones, system, no_scenes) = (flag("--tones"), flag("--system"), flag("--no-scenes"));
+    let args: Vec<String> = args
+        .iter()
+        .filter(|a| !a.starts_with("--"))
+        .cloned()
+        .collect();
+    let file = args.first().ok_or(
+        "usage: aerophoneeditor backup FILE.syx [FIRST LAST] [--tones] [--system] [--no-scenes]",
+    )?;
     let num = |i: usize, d: u16| -> Result<u16, String> {
         args.get(i)
             .map_or(Ok(d), |a| a.parse().map_err(|_| format!("bad number {a}")))
     };
     let (first, last) = (num(1, 1)?.clamp(1, 600), num(2, 600)?.clamp(1, 600));
     let mut ed = Editor::new();
-    ed.connect(port, None);
+    connect_editor(&mut ed, port);
     let t = Instant::now();
     let mut started = false;
     let mut last_print = 0;
@@ -585,11 +600,22 @@ fn backup(port: Option<&str>, args: &[String]) -> Result<(), String> {
             return Err(e.clone());
         }
         if !started && ed.is_online() && ed.scene.is_loaded() {
-            ed.start_backup(file.into(), (first - 1..last).collect());
+            let scenes = if no_scenes {
+                Vec::new()
+            } else {
+                (first - 1..last).collect()
+            };
+            ed.start_backup_with(
+                file.into(),
+                BackupWhat {
+                    scenes,
+                    tones,
+                    system,
+                },
+            );
             started = true;
         }
-        if let Some(b) = &ed.backup {
-            let (done, total) = b.progress();
+        if let (Some(b), Some((done, total))) = (&ed.backup, ed.backup_progress()) {
             if done >= last_print + 10 || done == total {
                 last_print = done;
                 println!(
@@ -682,12 +708,18 @@ fn listen(hints: &[&str]) -> Result<(), String> {
 /// Write scenes from a `.syx` file to user slots, checking each by reading it
 /// back. Without `--yes`, only lists what would happen.
 fn restore(port: Option<&str>, args: &[String]) -> Result<(), String> {
-    use crate::editor::{restore_plan, Conn, Editor};
-    let yes = args.iter().any(|a| a == "--yes");
-    let args: Vec<&String> = args.iter().filter(|a| *a != "--yes").collect();
-    let file = args
-        .first()
-        .ok_or("usage: aerophoneeditor restore FILE.syx [SLOT] [--yes]")?;
+    use crate::editor::{restore_plan, Conn, Editor, RestoreWhat};
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let (yes, tones, system, no_scenes) = (
+        flag("--yes"),
+        flag("--tones"),
+        flag("--system"),
+        flag("--no-scenes"),
+    );
+    let args: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    let file = args.first().ok_or(
+        "usage: aerophoneeditor restore FILE.syx [SLOT] [--tones] [--system] [--no-scenes] [--yes]",
+    )?;
     let start = match args.get(1) {
         Some(a) => Some(
             a.parse::<u16>()
@@ -699,22 +731,70 @@ fn restore(port: Option<&str>, args: &[String]) -> Result<(), String> {
         None => None,
     };
     let bytes = std::fs::read(file.as_str()).map_err(|e| format!("{file}: {e}"))?;
-    let plan = restore_plan(aerophone_core::syx::scenes_from_syx(&bytes), start)?;
+    let backup = aerophone_core::syx::read_backup(&bytes);
+    let plan = if no_scenes || backup.scenes.is_empty() {
+        Vec::new()
+    } else {
+        restore_plan(backup.scenes, start)?
+    };
+    if tones && backup.tones.is_empty() {
+        return Err("the file has no user tones".into());
+    }
+    if system && backup.system.is_none() {
+        return Err("the file has no System settings".into());
+    }
 
     let mut ed = Editor::new();
-    ed.connect(port, None);
+    connect_editor(&mut ed, port);
     let t = Instant::now();
-    while !(ed.is_online() && ed.scene.is_loaded() && !ed.is_loading()) {
+    let mut asked = false;
+    // With --tones, also the tone names (to show what gets replaced).
+    while !(ed.is_online()
+        && ed.scene.is_loaded()
+        && !ed.is_loading()
+        && (!tones || ed.user_tones.is_some()))
+    {
         let wait = ed.tick().unwrap_or(Duration::from_millis(5));
         std::thread::sleep(wait.min(Duration::from_millis(2)));
         if let Conn::Failed(e) = &ed.conn {
             return Err(e.clone());
+        }
+        if tones && !asked && ed.is_online() {
+            asked = true;
+            ed.load_user_tones();
         }
         if t.elapsed() > Duration::from_secs(30) {
             return Err("the AE-30 didn't finish loading".into());
         }
     }
     let slot = |n: u16| format!("U{:02}-{:02}", n / 50 + 1, n % 50 + 1);
+    if system {
+        println!(
+            "System settings ({} blocks{})",
+            backup
+                .system
+                .as_ref()
+                .map_or(0, |s| s.blocks.iter().filter(|b| b.is_loaded()).count()),
+            backup
+                .model
+                .map(|m| format!(", from an {}", model_name(m)))
+                .unwrap_or_default()
+        );
+    }
+    if tones {
+        let names = ed.user_tones.clone();
+        for (n, img) in &backup.tones {
+            let old = names
+                .as_ref()
+                .and_then(|t| t.get(usize::from(*n)).cloned())
+                .unwrap_or_default();
+            println!(
+                "tone {:3}  \"{}\"  replaces  \"{old}\"",
+                n + 1,
+                img.scene_name().unwrap_or_default()
+            );
+        }
+    }
     for (n, img) in &plan {
         println!(
             "{}  \"{}\"  replaces  \"{}\"",
@@ -723,20 +803,30 @@ fn restore(port: Option<&str>, args: &[String]) -> Result<(), String> {
             ed.user_names[usize::from(*n)]
         );
     }
+    let count = plan.len() + if tones { backup.tones.len() } else { 0 };
+    if count == 0 && !system {
+        return Err("nothing to restore (add --tones or --system?)".into());
+    }
     if !yes {
         println!(
-            "\n{} scenes would be written. Add --yes to write them.",
-            plan.len()
+            "\n{} scenes, {} tones{} would be written. Add --yes to write them.",
+            plan.len(),
+            if tones { backup.tones.len() } else { 0 },
+            if system { " and System settings" } else { "" }
         );
         return Ok(());
     }
-    ed.start_restore(plan);
+    ed.start_restore_with(RestoreWhat {
+        scenes: plan,
+        tones: if tones { backup.tones } else { Vec::new() },
+        system: if system { backup.system } else { None },
+        from: backup.model,
+    });
     let mut last = usize::MAX;
     while ed.restore.is_some() {
         let wait = ed.tick().unwrap_or(Duration::from_millis(5));
         std::thread::sleep(wait.min(Duration::from_millis(2)));
-        if let Some(r) = &ed.restore {
-            let (done, total) = r.progress();
+        if let (Some(r), Some((done, total))) = (&ed.restore, ed.restore_progress()) {
             if done != last {
                 last = done;
                 println!(
@@ -899,5 +989,219 @@ fn system_set(port: Option<&str>, args: &[String]) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(5));
     }
     println!("{label}: {} -> {} (stored)", p.show(before), p.show(value));
+    Ok(())
+}
+
+/// Connect the editor model to the instrument, or to the simulated one
+/// when `AE30_DEMO` is set.
+fn connect_editor(ed: &mut crate::editor::Editor, port: Option<&str>) {
+    if std::env::var_os("AE30_DEMO").is_some() {
+        ed.connect_demo(None);
+    } else {
+        ed.connect(port, None);
+    }
+}
+
+fn model_name(m: aerophone_core::sysex::Model) -> &'static str {
+    match m {
+        aerophone_core::sysex::Model::Ae20 => "AE-20",
+        _ => "AE-30",
+    }
+}
+
+/// Demo mode, end to end: store a few user tones in the simulated AE-30,
+/// back up tones + System + scenes, change a tone and a System setting,
+/// restore, and check that they came back and Part 1 is as it was.
+fn library_test(keep: Option<&String>) -> Result<(), String> {
+    use crate::editor::{BackupWhat, Conn, Editor, RestoreWhat, Target};
+    use aerophone_core::syx;
+    let mut ed = Editor::new();
+    ed.connect_demo(None);
+    let run = |ed: &mut Editor, what: &str, done: &dyn Fn(&Editor) -> bool| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(120) {
+            let wait = ed.tick().unwrap_or(Duration::from_millis(5));
+            std::thread::sleep(wait.min(Duration::from_millis(1)));
+            if let Conn::Failed(e) = &ed.conn {
+                return Err(e.clone());
+            }
+            if done(ed) {
+                println!("  {what}: {:.2}s", t.elapsed().as_secs_f32());
+                return Ok(());
+            }
+        }
+        Err(format!("timed out: {what}"))
+    };
+    let idle = |ed: &Editor| {
+        ed.is_online()
+            && !ed.is_loading()
+            && ed.session.is_idle()
+            && ed.scene.is_loaded()
+            && ed.tones[0].is_loaded()
+            && ed.backup.is_none()
+            && ed.restore.is_none()
+    };
+    run(&mut ed, "loaded", &idle)?;
+    // Three user tones, stored through part 4 (Part 1 stays as it is).
+    let level = aerophone_core::data()
+        .table("PCMEX_common")
+        .params
+        .iter()
+        .find(|p| p.name.contains("Level"))
+        .ok_or("no tone level")?
+        .clone();
+    let t4 = Area::TempTone(4).base();
+    let store = |ed: &mut Editor, slot: u16, name: &str, level_value: i32| {
+        let mut d = vec![0u8; level.len()];
+        level.set(&mut d, level_value);
+        ed.session
+            .write(t4, &aerophone_core::image::name_bytes(name), false);
+        ed.session.write(Addr(t4.0 + level.off), &d, false);
+        ed.session.write_tone(4, slot);
+    };
+    store(&mut ed, 3, "Test Tone A", 90);
+    store(&mut ed, 130, "Test Tone B", 80);
+    store(&mut ed, 511, "Test Tone C", 70);
+    ed.load_user_tones();
+    run(&mut ed, "tones stored, names read", &|ed: &Editor| {
+        idle(ed)
+            && ed
+                .user_tones
+                .as_ref()
+                .is_some_and(|t| t[511] == "Test Tone C")
+    })?;
+    // An unsaved edit on Part 1's tone, which the backup must keep.
+    let i = ed.tones[0].index("PCMEX_common").unwrap();
+    ed.set(Target::Tone(1), "PCMEX_common", &level, 55);
+    let part1 = ed.part_tone(1);
+    let tone1 = ed.tones[0].blocks[i].data.clone();
+    let dir = std::env::temp_dir();
+    let file = dir.join("ae30-library-test.syx");
+    let file2 = dir.join("ae30-library-test-2.syx");
+    let what = BackupWhat {
+        scenes: (0..8).collect(),
+        tones: true,
+        system: true,
+    };
+    ed.start_backup_with(file.clone(), what.clone());
+    run(&mut ed, "backup", &|ed: &Editor| idle(ed))?;
+    println!("  {}", ed.status.as_ref().map_or("", |s| s.0.as_str()));
+    let check_part1 = |ed: &mut Editor, when: &str| -> Result<(), String> {
+        if ed.part_tone(1) != part1 || ed.tones[0].blocks[i].data != tone1 {
+            return Err(format!("Part 1 isn't back after the {when} (editor)"));
+        }
+        // And on the (simulated) unit: read the scene and tone again.
+        ed.load_scene();
+        Ok(())
+    };
+    check_part1(&mut ed, "backup")?;
+    run(&mut ed, "reloaded", &|ed: &Editor| idle(ed))?;
+    if ed.part_tone(1) != part1 || ed.tones[0].blocks[i].data != tone1 {
+        return Err("Part 1 isn't back after the backup (unit)".into());
+    }
+    let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+    let b = syx::read_backup(&bytes);
+    let slots: Vec<u16> = b.tones.iter().map(|t| t.0).collect();
+    println!(
+        "  file: {} bytes, model {:?}, {} scenes, tones {slots:?}, System {}",
+        bytes.len(),
+        b.model,
+        b.scenes.len(),
+        b.system.is_some()
+    );
+    if slots != [3, 130, 511] || b.system.is_none() || b.scenes.len() != 8 {
+        return Err("the backup doesn't hold what it should".into());
+    }
+    if b.tones[1].1.scene_name().as_deref() != Some("Test Tone B") {
+        return Err("tone 131 has the wrong name in the file".into());
+    }
+    // Change tone 131 and a System setting on the unit.
+    store(&mut ed, 130, "Changed", 10);
+    let contrast = aerophone_core::data()
+        .table("Sys_common")
+        .named("Display Contrast")
+        .ok_or("no Display Contrast")?
+        .clone();
+    let before = ed.value(Target::System, "Sys_common", &contrast).unwrap();
+    ed.set(Target::System, "Sys_common", &contrast, before + 3);
+    ed.session.write_system();
+    run(&mut ed, "changed", &|ed: &Editor| ed.session.is_idle())?;
+    // Restore tones + System from the file.
+    ed.start_restore_with(RestoreWhat {
+        scenes: Vec::new(),
+        tones: b.tones.clone(),
+        system: b.system.clone(),
+        from: b.model,
+    });
+    run(&mut ed, "restore", &|ed: &Editor| idle(ed))?;
+    let msg = ed.status.clone().ok_or("no message after the restore")?;
+    println!("  {}", msg.0);
+    if msg.2 {
+        return Err("the restore reported a problem".into());
+    }
+    if ed.value(Target::System, "Sys_common", &contrast) != Some(before) {
+        return Err("Display Contrast didn't come back".into());
+    }
+    check_part1(&mut ed, "restore")?;
+    run(&mut ed, "reloaded", &|ed: &Editor| idle(ed))?;
+    if ed.part_tone(1) != part1 || ed.tones[0].blocks[i].data != tone1 {
+        return Err("Part 1 isn't back after the restore (unit)".into());
+    }
+    // Back up the tones again: tone 131 must match the first backup.
+    ed.start_backup_with(
+        file2.clone(),
+        BackupWhat {
+            scenes: Vec::new(),
+            tones: true,
+            system: true,
+        },
+    );
+    run(&mut ed, "second backup", &|ed: &Editor| idle(ed))?;
+    let b2 = syx::read_backup(&std::fs::read(&file2).map_err(|e| e.to_string())?);
+    for ((n1, t1), (n2, t2)) in b.tones.iter().zip(&b2.tones) {
+        let same = n1 == n2
+            && t1
+                .blocks
+                .iter()
+                .zip(&t2.blocks)
+                .all(|(x, y)| x.data == y.data);
+        if !same {
+            return Err(format!("user tone {} differs after the restore", n1 + 1));
+        }
+    }
+    let (s1, s2) = (b.system.unwrap(), b2.system.unwrap());
+    if s1
+        .blocks
+        .iter()
+        .zip(&s2.blocks)
+        .any(|(x, y)| x.data != y.data)
+    {
+        return Err("System settings differ after the restore".into());
+    }
+    // Cancelling a tone backup puts Part 1 back too.
+    ed.start_backup_with(
+        file2.clone(),
+        BackupWhat {
+            scenes: Vec::new(),
+            tones: true,
+            system: false,
+        },
+    );
+    run(&mut ed, "backup started", &|ed: &Editor| {
+        ed.part1_busy() && ed.backup_progress().is_some_and(|(d, _)| d >= 1)
+    })?;
+    ed.cancel_backup();
+    run(&mut ed, "cancelled", &|ed: &Editor| idle(ed))?;
+    check_part1(&mut ed, "cancel")?;
+    run(&mut ed, "reloaded", &|ed: &Editor| idle(ed))?;
+    if ed.part_tone(1) != part1 || ed.tones[0].blocks[i].data != tone1 {
+        return Err("Part 1 isn't back after cancelling (unit)".into());
+    }
+    match keep {
+        Some(k) => std::fs::rename(&file, k).map_err(|e| format!("{k}: {e}"))?,
+        None => std::fs::remove_file(&file).unwrap_or_default(),
+    }
+    let _ = std::fs::remove_file(&file2);
+    println!("library test passed");
     Ok(())
 }
