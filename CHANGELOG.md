@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v1.3.0 — 2026-12-29
+
+Back up your user tones and System settings, take setlists to another computer or device, compare your edits with the original, mark favorites, step through a setlist with a pedal or page turner, and use the editor in German or Japanese.
 
 ### Added
 
@@ -18,6 +20,13 @@
 
 - The menu items are now **Back Up…** and **Restore Backup…**. Older scene backups still restore as before.
 - The ↑ and ↓ keys no longer step through the setlist by default (→ and Space now do); add them back with **Learn** if you used them.
+
+### Installing
+
+- **From 1.2.x:** choose **Update available** in the status bar (or **Check for Updates…**) and **Install and Relaunch**.
+- **macOS:** or open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** or unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- Your settings and setlists carry over.
 
 ## v1.2.1 — 2026-12-19
 
