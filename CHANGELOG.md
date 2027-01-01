@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## v1.4.1 — 2026-12-31
+
+A fix for Compare Scenes. Everything new in 1.4.0 has now been tested on an AE-30 and an AE-20.
 
 ### Fixed
 
 - Compare Scenes no longer lists the leftover settings of an effect that is set to Thru (the instrument rewrites them when a scene is stored, so a copied scene showed dozens of false differences).
+
+### Installing
+
+- **From 1.2.x or later:** choose **Update available** in the status bar (or **Check for Updates…**) and **Install and Relaunch**.
+- **macOS:** or open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** or unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- Your settings, setlists and favorites carry over.
 
 ## v1.4.0 — 2026-12-31
 
