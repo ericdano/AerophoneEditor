@@ -82,7 +82,11 @@ fn params_of(b: &Block) -> Vec<&'static Param> {
         Some(off) => {
             let ty = table.at(off).and_then(|p| p.get(&b.data)).unwrap_or(0);
             let mut v: Vec<&Param> = table.fixed().collect();
-            v.extend(table.for_fx(ty as u16));
+            // A Thru effect's parameter slots hold whatever the unit left
+            // there (it rewrites them on store), so they don't count.
+            if ty != 0 {
+                v.extend(table.for_fx(ty as u16));
+            }
             v
         }
         None => table.params.iter().filter(|p| p.fx.is_none()).collect(),

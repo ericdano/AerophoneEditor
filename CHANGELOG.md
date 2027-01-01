@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Compare Scenes no longer lists the leftover settings of an effect that is set to Thru (the instrument rewrites them when a scene is stored, so a copied scene showed dozens of false differences).
+
 ## v1.4.0 — 2026-12-31
 
 Organize your user scenes, copy and paste settings, print a setlist, compare scenes side by side, watch your breath as you play, and make variations of a tone.

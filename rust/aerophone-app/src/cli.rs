@@ -40,6 +40,10 @@ USAGE:
                                          reverb level, flip to the original and back,
                                          read each back from the unit, then put the
                                          level back (nothing stored; AE30_DEMO=1: simulator)
+  aerophoneeditor organize-test BACKUP.syx     writes! backs up the three top empty user
+                                         scenes to BACKUP.syx, copies/swaps/moves the
+                                         current user scene through them, checks each,
+                                         restores them; then paste + variation with undo
   aerophoneeditor tone-dump [PART]              every parameter of a part's Temporary Tone
                                          (block, offset, name, value; tab-separated)
   aerophoneeditor tone-export PART FILE.svz     save a part's tone as a ZEN-Core .svz file
@@ -71,6 +75,7 @@ pub fn run(cmd: &str, args: &[String], port: Option<&str>) -> Result<(), String>
         "library-test" => library_test(args.first()),
         "edit-test" => edit_test(&hints),
         "playlist-test" => playlist_test(port, args),
+        "organize-test" => organize_test(port, args),
         "stream-log" => stream_log(&hints, args),
         "listen" => listen(&hints),
         "restore" => restore(port, args),
@@ -696,6 +701,225 @@ fn playlist_test(port: Option<&str>, args: &[String]) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("failed: stored {ok_store}, reselect {ok_again}"))
+    }
+}
+
+/// 1.4 features on the unit. Writes only to three empty ("INIT SCENE")
+/// user scenes at the top, backed up to FILE first and put back at the
+/// end: copy a named user scene there, swap, move, each checked by reading
+/// the slots back and comparing. Then paste and variation on the Temporary
+/// Scene/Tone, undone and checked. Ends on the scene it started on.
+fn organize_test(port: Option<&str>, args: &[String]) -> Result<(), String> {
+    use crate::editor::{
+        restore_plan, DiffSource, Editor, Playlist, Rng, Section, SlotOp, VaryGroup,
+    };
+    use aerophone_core::scene::SceneRef;
+    let file = args.first().ok_or("usage: organize-test BACKUP.syx")?;
+    let mut ed = Editor::new();
+    ed.playlist = Playlist::default(); // not the saved one
+    ed.connect(port, None);
+    let run = |ed: &mut Editor, what: &str, secs: u64, done: &dyn Fn(&Editor) -> bool| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(secs) {
+            let wait = ed.tick().unwrap_or(Duration::from_millis(5));
+            std::thread::sleep(wait.min(Duration::from_millis(5)));
+            if done(ed) {
+                println!("  {what}: {:.2}s", t.elapsed().as_secs_f32());
+                return Ok(());
+            }
+        }
+        Err(format!("timed out: {what}"))
+    };
+    let idle = |ed: &Editor| {
+        ed.is_online()
+            && !ed.is_loading()
+            && ed.session.is_idle()
+            && ed.scene.is_loaded()
+            && ed.backup.is_none()
+            && ed.restore.is_none()
+    };
+    // A stored scene, read from the unit (fresh after each change).
+    let read = |ed: &mut Editor, n: u16| -> Result<Image, String> {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(20) {
+            if let Some(img) = ed.diff_scene(&DiffSource::User(n)) {
+                return Ok(img);
+            }
+            let wait = ed.tick().unwrap_or(Duration::from_millis(5));
+            std::thread::sleep(wait.min(Duration::from_millis(5)));
+        }
+        Err(format!(
+            "couldn't read U{:02}-{:02}",
+            n / 50 + 1,
+            n % 50 + 1
+        ))
+    };
+    let label = |n: u16| format!("U{:02}-{:02}", n / 50 + 1, n % 50 + 1);
+    let message = |ed: &Editor| ed.status.clone().map(|s| (s.0, s.2));
+    run(&mut ed, "loaded", 60, &|ed: &Editor| {
+        idle(ed) && ed.user_names.iter().all(|n| !n.is_empty())
+    })?;
+    let home = ed.setup.blocks[0].data[..3].to_vec();
+    println!(
+        "on {:?} \"{}\"",
+        ed.current_scene(),
+        ed.scene_name().trim_end()
+    );
+    // Three empty slots in a row, from the top; a named scene to copy.
+    let empty = |ed: &Editor, n: u16| ed.user_names[usize::from(n)] == "INIT SCENE";
+    let a = (0..598u16)
+        .rev()
+        .find(|&n| (n..n + 3).all(|k| empty(&ed, k)))
+        .ok_or("no three empty user scenes in a row")?;
+    let (b, c) = (a + 1, a + 2);
+    let src = match ed.current_scene() {
+        Some(SceneRef::User(n)) if !empty(&ed, n - 1) => n - 1,
+        _ => (0..600u16)
+            .find(|&n| !empty(&ed, n))
+            .ok_or("no named user scene")?,
+    };
+    let src_name = ed.user_names[usize::from(src)].trim_end().to_string();
+    println!(
+        "test slots {}..{} (empty), source {} \"{src_name}\"",
+        label(a),
+        label(c),
+        label(src)
+    );
+    ed.start_backup(file.into(), vec![a, b, c]);
+    run(&mut ed, "backed up the test slots", 30, &idle)?;
+    let source = read(&mut ed, src)?;
+    let same = |ed: &Editor, x: &Image, y: &Image| ed.scene_diff(x, y);
+    let mut ok = true;
+    let mut check = |what: &str, good: bool, detail: String| {
+        println!("{} {what}{detail}", if good { "ok  " } else { "FAIL" });
+        ok &= good;
+    };
+
+    // 1. Copy the source into a.
+    ed.start_organize(SlotOp::Copy { from: src, to: a });
+    run(&mut ed, "copy", 60, &idle)?;
+    println!("  {:?}", message(&ed));
+    let got = read(&mut ed, a)?;
+    let d = same(&ed, &source, &got);
+    check(
+        "copy: slot a holds the source",
+        d.is_empty(),
+        format!(" ({} differences)", d.len()),
+    );
+
+    // 2. Swap a and c: c has it, a is empty again.
+    let init = read(&mut ed, c)?;
+    ed.start_organize(SlotOp::Swap(a, c));
+    run(&mut ed, "swap", 60, &idle)?;
+    println!("  {:?}", message(&ed));
+    let (ga, gc) = (read(&mut ed, a)?, read(&mut ed, c)?);
+    let (da, dc) = (same(&ed, &init, &ga), same(&ed, &source, &gc));
+    check(
+        "swap: a empty, c holds the source",
+        da.is_empty() && dc.is_empty(),
+        format!(" ({} / {} differences)", da.len(), dc.len()),
+    );
+
+    // 3. Move c to a: a holds it, b and c shift (both empty).
+    ed.start_organize(SlotOp::Move { from: c, to: a });
+    run(&mut ed, "move", 90, &idle)?;
+    println!("  {:?}", message(&ed));
+    let (ga, gb, gc) = (read(&mut ed, a)?, read(&mut ed, b)?, read(&mut ed, c)?);
+    let d = [
+        same(&ed, &source, &ga).len(),
+        same(&ed, &init, &gb).len(),
+        same(&ed, &init, &gc).len(),
+    ];
+    check(
+        "move: a holds the source, b and c empty",
+        d == [0, 0, 0],
+        format!(" {d:?}"),
+    );
+    check(
+        "names follow",
+        ed.user_names[usize::from(a)].trim_end() == src_name,
+        format!(" (a is \"{}\")", ed.user_names[usize::from(a)].trim_end()),
+    );
+
+    // 4. Put the test slots back, then go home.
+    let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+    ed.start_restore(restore_plan(
+        aerophone_core::syx::scenes_from_syx(&bytes),
+        None,
+    )?);
+    run(&mut ed, "test slots restored", 90, &idle)?;
+    ed.select_scene(home[0], home[1], home[2]);
+    run(&mut ed, "home", 20, &idle)?;
+    let back: Vec<usize> = [a, b, c]
+        .into_iter()
+        .map(|n| read(&mut ed, n).map(|g| same(&ed, &init, &g).len()))
+        .collect::<Result<_, _>>()?;
+    check(
+        "test slots empty again",
+        back == [0, 0, 0],
+        format!(" {back:?}"),
+    );
+
+    // 5. Paste Part 1 into Part 2, undo; the unit's Temporary Scene must
+    //    match what it was.
+    let before = ed.scene.clone();
+    ed.copy_section(Section::Part(1));
+    ed.paste_section(Section::Part(2));
+    let pasted = same(&ed, &before, &ed.scene.clone()).len();
+    ed.undo();
+    run(&mut ed, "paste and undo sent", 10, &idle)?;
+    std::thread::sleep(Duration::from_millis(400));
+    ed.load_scene();
+    run(&mut ed, "scene read back", 20, &idle)?;
+    let left = same(&ed, &before, &ed.scene.clone());
+    check(
+        "paste Part 1 → Part 2, undo",
+        pasted > 0 && left.is_empty(),
+        format!(
+            " ({pasted} settings pasted, {} left after undo)",
+            left.len()
+        ),
+    );
+
+    // 6. A variation of Part 1's tone, undone.
+    if ed.tone_editable(1) {
+        run(&mut ed, "tone loaded", 20, &|ed: &Editor| {
+            ed.tones[0].is_loaded()
+        })?;
+        let before = ed.tones[0].clone();
+        let mut rng = Rng::from_time();
+        let n = ed.vary_tone(1, &[VaryGroup::Filter, VaryGroup::Lfo], 0.08, &mut rng);
+        ed.undo();
+        run(&mut ed, "variation and undo sent", 10, &idle)?;
+        std::thread::sleep(Duration::from_millis(400));
+        ed.load_tone(1);
+        run(&mut ed, "tone read back", 20, &|ed: &Editor| {
+            idle(ed) && ed.tones[0].is_loaded()
+        })?;
+        let left = before
+            .blocks
+            .iter()
+            .zip(&ed.tones[0].blocks)
+            .filter(|(x, y)| x.data != y.data)
+            .count();
+        check(
+            "variation of Part 1's tone, undo",
+            n > 0 && left == 0,
+            format!(" ({n} bytes varied, {left} blocks differ after undo)"),
+        );
+    } else {
+        println!("skip variation: Part 1 doesn't play a ZEN-Core tone");
+    }
+    println!(
+        "on {:?} \"{}\"",
+        ed.current_scene(),
+        ed.scene_name().trim_end()
+    );
+    if ok {
+        println!("OK");
+        Ok(())
+    } else {
+        Err("failed".into())
     }
 }
 
