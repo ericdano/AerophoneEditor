@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.4.0 — 2026-12-31
 
 Organize your user scenes, copy and paste settings, print a setlist, compare scenes side by side, watch your breath as you play, and make variations of a tone.
 
@@ -13,6 +13,13 @@ Organize your user scenes, copy and paste settings, print a setlist, compare sce
 - **Compare Scenes…** (Edit/☰ menu, or right-click a user scene ▸ **Compare with current scene…**): lists every setting that differs between two scenes, by part and section. Each side can be the current scene (with your edits, updated as you edit), the original as loaded, any user scene, or a scene from a `.syx` file or backup.
 - **Breath monitor** (System tab): a graph of the breath values the Aerophone sends as you play, with the peak and how often you reach the top, next to Breath Curve and Breath Adjust, so you can change a setting and play again to hear and see the difference.
 - **Variation** (Tone tab): nudges the tone's filter, amp envelope times, LFO, character (unison detune, pulse width, drift) and effect settings by a random amount (subtle, medium or bold). Each press is one Undo step, and Compare with Original plays the tone as it was. Waves, switches and routing never change.
+
+### Installing
+
+- **From 1.2.x or 1.3.x:** choose **Update available** in the status bar (or **Check for Updates…**) and **Install and Relaunch**.
+- **macOS:** or open the `.dmg` and drag **Aerophone Editor** to Applications, replacing the old version. The app is signed and notarized by Apple.
+- **Windows:** or unzip and run `AerophoneEditor.exe`. If SmartScreen appears, choose **More info ▸ Run anyway**.
+- Your settings, setlists and favorites carry over.
 
 ## v1.3.1 — 2026-12-29
 
