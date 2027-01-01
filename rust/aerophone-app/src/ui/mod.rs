@@ -1,9 +1,12 @@
 //! The editor window.
 
+mod breath;
 mod commands;
+mod diff;
 mod files;
 #[cfg(target_os = "macos")]
 mod native_menu;
+mod organize;
 mod pages;
 mod pedals;
 pub mod prefs;
@@ -185,6 +188,8 @@ pub struct View {
     pub pl_name: Option<(Option<usize>, String)>,
     /// Naming the song of setlist entry (index, name).
     pub pl_song: Option<(usize, String)>,
+    /// Editing the notes of setlist entry (index, notes).
+    pub pl_note: Option<(usize, String)>,
     pub pl_confirm: Option<PlConfirm>,
     /// Small window: one column, the scene
     /// list and setlist as full-window sheets instead of side panels.
@@ -197,6 +202,14 @@ pub struct View {
     pub flash: Option<(Action, std::time::Instant)>,
     /// Scroll Preferences to Pedals & Page Turners (`AE30_DIALOG=pedals`).
     pub prefs_to_pedals: bool,
+    /// The Move / Swap / Copy dialog for a user scene.
+    pub organize: Option<organize::OrganizeUi>,
+    /// The Compare Scenes window.
+    pub diff: Option<diff::DiffUi>,
+    /// Tone variations: how far (0 subtle, 1 medium, 2 bold), which groups.
+    pub vary_amount: usize,
+    pub vary_groups: [bool; 5],
+    pub vary_rng: crate::editor::Rng,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -244,12 +257,18 @@ impl Default for View {
             pl_list: 0,
             pl_name: None,
             pl_song: None,
+            pl_note: None,
             pl_confirm: None,
             compact: false,
             sheet: None,
             learn: None,
             flash: None,
             prefs_to_pedals: false,
+            organize: None,
+            diff: None,
+            vary_amount: 0,
+            vary_groups: [true, true, true, true, false],
+            vary_rng: crate::editor::Rng::from_time(),
         }
     }
 }
@@ -924,11 +943,32 @@ impl App {
                             70.0,
                             self.ed.mark(item, &name),
                         );
+                        let r = if organize::DRAG_SCENES {
+                            r.interact(Sense::drag())
+                        } else {
+                            r
+                        };
                         if r.clicked() {
                             self.ed.select_user(n);
                         }
+                        self.organize_drag(ui, &r, n, &name);
                         r.context_menu(|ui| {
                             self.mark_menu(ui, item, &name, &name);
+                            ui.separator();
+                            self.organize_menu(ui, n);
+                            if ui
+                                .add_enabled(
+                                    self.ed.scene.is_loaded(),
+                                    egui::Button::new(tr("Compare with current scene…")),
+                                )
+                                .clicked()
+                            {
+                                self.view.diff = Some(diff::DiffUi::new(
+                                    crate::editor::DiffSource::Current,
+                                    crate::editor::DiffSource::User(n),
+                                ));
+                                ui.close();
+                            }
                             ui.separator();
                             if ui.button(tr("Save current scene here…")).clicked() {
                                 self.view.save_scene = Some(SaveScene {
@@ -1189,6 +1229,13 @@ impl App {
                     {
                         run = Some(Command::ExportSetlist);
                     }
+                    if ui
+                        .add_enabled(n > 0, egui::Button::new(tr("Print setlist…")))
+                        .on_hover_text(tr("Open it as a page to print or save as a PDF"))
+                        .clicked()
+                    {
+                        run = Some(Command::PrintSetlist);
+                    }
                     ui.separator();
                     ui.menu_button(tr("Row size"), |ui| {
                         for (s, label) in prefs::SetlistSize::ALL {
@@ -1330,6 +1377,7 @@ impl App {
                         .pl_select
                         .then(|| self.view.pl_selected.contains(&i));
                     let song = e.song.clone();
+                    let note = e.note.clone();
                     let (title, sub) = if song.is_empty() {
                         (name.as_str(), None)
                     } else {
@@ -1365,16 +1413,26 @@ impl App {
                     if active == Some(i) && self.view.playlist_shown != active {
                         r.scroll_to_me(Some(Align::Center));
                     }
-                    r.on_hover_text(if self.view.pl_select {
+                    let hint = if self.view.pl_select {
                         tr("Click to select")
                     } else if pending {
                         tr("Edited: stored in an empty user scene when you pick it")
                     } else {
                         tr("Pick to play (right-click for more)")
-                    })
+                    };
+                    let hint = if note.trim().is_empty() {
+                        hint.to_string()
+                    } else {
+                        format!("{}\n\n{hint}", note.trim())
+                    };
+                    r.on_hover_text(hint)
                     .context_menu(|ui| {
                         if ui.button(tr("Song name…")).clicked() {
                             self.view.pl_song = Some((i, song.clone()));
+                            ui.close();
+                        }
+                        if ui.button(tr("Notes…")).clicked() {
+                            self.view.pl_note = Some((i, note.clone()));
                             ui.close();
                         }
                         ui.separator();
@@ -1507,6 +1565,44 @@ impl App {
         done
     }
 
+    /// Notes for a setlist entry (several lines): Some(true) OK,
+    /// Some(false) cancelled, None still open.
+    fn notes_dialog(&self, ctx: &egui::Context, note: &mut String) -> Option<bool> {
+        let mut done = None;
+        let modal = self.typing_modal(ctx, egui::Id::unique("entry_notes"));
+        let modal = modal.show(ctx, |ui| {
+            ui.set_width(360.0_f32.min(ui.available_width()));
+            ui.label(theme::title(tr("Notes"), 16.0));
+            ui.label(
+                RichText::new(tr(
+                    "Shown on the Live tab while this entry plays, and on the printed setlist.",
+                ))
+                .size(12.0)
+                .color(palette(ui).weak),
+            );
+            ui.add_space(6.0);
+            ui.add(
+                egui::TextEdit::multiline(note)
+                    .hint_text(tr("e.g. Intro 8 bars, key of F"))
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr("Cancel")).clicked() {
+                    done = Some(false);
+                }
+                if ui.add(theme::primary(ui, tr("OK"))).clicked() {
+                    done = Some(true);
+                }
+            });
+        });
+        if modal.should_close() && done.is_none() {
+            done = Some(false);
+        }
+        done
+    }
+
     /// The setlist name, song name and confirmation dialogs.
     fn setlist_dialogs(&mut self, ctx: &egui::Context) {
         if let Some((which, mut name)) = self.view.pl_name.take() {
@@ -1543,6 +1639,13 @@ impl App {
                 Some(true) => self.ed.playlist_set_song(i, &song),
                 Some(false) => {}
                 None => self.view.pl_song = Some((i, song)),
+            }
+        }
+        if let Some((i, mut note)) = self.view.pl_note.take() {
+            match self.notes_dialog(ctx, &mut note) {
+                Some(true) => self.ed.playlist_set_note(i, &note),
+                Some(false) => {}
+                None => self.view.pl_note = Some((i, note)),
             }
         }
         if let Some(c) = self.view.pl_confirm {
@@ -2003,6 +2106,7 @@ impl App {
                 files::Open::Tone(part) => self.ed.import_tone_svz(part, &path),
                 files::Open::Setlist => self.ed.setlist_import(&path),
                 files::Open::ToneBackup => self.open_tone_backup(&path),
+                files::Open::DiffFile => self.diff_file_opened(&path),
             }
         }
     }
@@ -3327,6 +3431,16 @@ impl App {
                     self.view.pl_selected.insert(0);
                 }
                 Ok("setlist") => self.view.pl_name = Some((None, String::new())),
+                Ok("diff") => {
+                    self.view.diff = Some(diff::DiffUi::new(
+                        crate::editor::DiffSource::Current,
+                        crate::editor::DiffSource::User(4),
+                    ))
+                }
+                // Move U01-02 to U01-05.
+                Ok("organize") => {
+                    self.view.organize = Some(organize::OrganizeUi::new(organize::Kind::Move, 1, 4))
+                }
                 // The Tags… dialog for the first user scene.
                 Ok("tags") => {
                     let name = self.ed.user_names[0].clone();
@@ -3345,6 +3459,24 @@ impl App {
             if std::env::var_os("AE30_FAV").is_some() {
                 self.view.lib_fav = true;
                 self.view.picker_fav = true;
+            }
+            // `AE30_BREATH=1`: a made-up phrase for the breath monitor.
+            if std::env::var_os("AE30_BREATH").is_some() && self.ed.breath_log.is_empty() {
+                let now = std::time::Instant::now();
+                for i in 0..160u32 {
+                    let t = f64::from(i) * 0.05;
+                    let phrase = (t * 0.9).fract();
+                    let v = if phrase > 0.85 {
+                        0.0
+                    } else {
+                        (110.0 * (phrase / 0.85 * std::f64::consts::PI).sin()
+                            + 18.0 * (t * 5.0).sin())
+                        .clamp(0.0, 127.0)
+                    };
+                    let at = now - Duration::from_millis(u64::from(160 - i) * 50);
+                    self.ed.breath_log.push_back((at, v as u8));
+                }
+                self.ed.breath = (100, now);
             }
             if let Ok(t) = std::env::var("AE30_PICKER") {
                 self.view.tone_picker = t.parse().ok();
@@ -3978,6 +4110,8 @@ impl eframe::App for App {
         self.save_tone_dialog(&ctx);
         self.setlist_dialogs(&ctx);
         self.tags_dialog(&ctx);
+        self.organize_dialog(&ctx);
+        self.diff_window(&ctx);
         self.about_dialog(&ctx);
         self.update_dialog(&ctx);
         self.preferences_window(&ctx);

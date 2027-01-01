@@ -262,6 +262,26 @@ impl Favorites {
         stale
     }
 
+    /// User scenes were moved: `moves` lists (new slot, old slot). Marks go
+    /// with their scenes; a slot that received a scene without a mark has
+    /// none.
+    pub fn move_user_scenes(&mut self, model: &str, moves: &[(u16, u16)]) {
+        let key = |n: u16| (model.to_string(), Item::UserScene(n));
+        let taken: Vec<(u16, Option<Mark>)> = moves
+            .iter()
+            .map(|&(to, from)| (to, self.marks.get(&key(from)).cloned()))
+            .collect();
+        for &(to, _) in moves {
+            self.marks.remove(&key(to));
+        }
+        for (to, m) in taken {
+            if let Some(m) = m {
+                self.marks.insert(key(to), m);
+            }
+        }
+        let _ = self.save();
+    }
+
     /// The scene/tone in a user slot was saved again under a new name:
     /// keep its mark.
     pub fn renamed(&mut self, model: &str, item: Item, old: &str, new: &str) {
@@ -278,6 +298,23 @@ impl Favorites {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marks_follow_moved_scenes() {
+        let mut f = Favorites::default();
+        f.toggle_star("AE-30", Item::UserScene(1), "One").unwrap();
+        f.set_tags("AE-30", Item::UserScene(3), "Three", "lead")
+            .unwrap();
+        // Swap 1 and 3.
+        f.move_user_scenes("AE-30", &[(1, 3), (3, 1)]);
+        assert!(f.starred("AE-30", Item::UserScene(3), "One"));
+        assert!(!f.starred("AE-30", Item::UserScene(1), "Three"));
+        assert!(f.has_tag("AE-30", Item::UserScene(1), "Three", "lead"));
+        // Move 3 to 5 over an unmarked 4 and 5.
+        f.move_user_scenes("AE-30", &[(3, 4), (4, 5), (5, 3)]);
+        assert!(f.get("AE-30", Item::UserScene(3), "").is_none());
+        assert!(f.starred("AE-30", Item::UserScene(5), "One"));
+    }
 
     #[test]
     fn text_round_trip() {

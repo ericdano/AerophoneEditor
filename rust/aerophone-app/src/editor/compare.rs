@@ -309,6 +309,13 @@ impl Editor {
     }
 }
 
+impl Editor {
+    /// The scene as loaded, saved or snapshotted (B), if there is one.
+    pub fn original_scene(&self) -> Option<&Image> {
+        self.compare.original.as_ref().map(|s| &s.scene)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

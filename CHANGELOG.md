@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+Organize your user scenes, copy and paste settings, print a setlist, compare scenes side by side, watch your breath as you play, and make variations of a tone.
+
+### Added
+
+- **Move, swap and copy user scenes:** right-click (long-press) a user scene ▸ **Move to…**, **Swap with…** or **Copy to…**, or on a computer drag it onto another slot in the scene list. Move puts the scene in the new slot and shifts the scenes in between by one; swapping with an empty slot moves a scene without shifting anything. The scenes involved are first saved as a safety backup in the app's settings folder (`backups/`), then written and each one read back to check it. Favorites, tags and setlist entries follow the scenes they were on.
+- **Copy and paste:** a **Copy/Paste** menu on the Parts, Effects, Controllers and Tone pages copies a part (with its EQ and MFX), one effect or all effects, one controller's assignments or all of them, or a tone, and pastes it into another part, effect or controller, or into another scene after you pick it. A paste is one Undo step.
+- **Print a setlist:** **Print Setlist…** (setlist ⋯ menu, File/☰ menu) opens the setlist in your web browser as a page to print or save as a PDF: song, scene, where it plays from and notes, in large type.
+- **Notes for setlist entries:** right-click an entry ▸ **Notes…**. They show on the Live tab while the entry plays, on the printed setlist, and when you hover the entry, and they travel with exported setlist files.
+- **Compare Scenes…** (Edit/☰ menu, or right-click a user scene ▸ **Compare with current scene…**): lists every setting that differs between two scenes, by part and section. Each side can be the current scene (with your edits, updated as you edit), the original as loaded, any user scene, or a scene from a `.syx` file or backup.
+- **Breath monitor** (System tab): a graph of the breath values the Aerophone sends as you play, with the peak and how often you reach the top, next to Breath Curve and Breath Adjust, so you can change a setting and play again to hear and see the difference.
+- **Variation** (Tone tab): nudges the tone's filter, amp envelope times, LFO, character (unison detune, pulse width, drift) and effect settings by a random amount (subtle, medium or bold). Each press is one Undo step, and Compare with Original plays the tone as it was. Waves, switches and routing never change.
+
 ## v1.3.1 — 2026-12-29
 
 Easier-to-read labels.

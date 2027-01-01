@@ -54,6 +54,7 @@ pub enum Command {
     /// Add a setlist from a file / save the current one to a file.
     ImportSetlist,
     ExportSetlist,
+    PrintSetlist,
     /// User tones from the instrument / from a backup file, as a ZENOLOGY bank.
     ExportZenology,
     ConvertZenology,
@@ -63,6 +64,7 @@ pub enum Command {
     Compare,
     /// Make the scene as it is now the original (B).
     CompareSnapshot,
+    CompareScenes,
     PrevScene,
     NextScene,
     Reload,
@@ -184,6 +186,11 @@ impl App {
                     self.ed.setlist_export(&path);
                 }
             }
+            Command::PrintSetlist if !self.ed.playlist.entries().is_empty() => {
+                if let Some(path) = self.ed.print_setlist() {
+                    super::files::show_in_browser(ctx, &path);
+                }
+            }
             Command::ExportZenology if self.ed.is_online() && !self.ed.library_busy() => {
                 // The dialog picks tones by their names.
                 if self.ed.user_tones.is_none() {
@@ -198,6 +205,16 @@ impl App {
             Command::Redo => self.ed.redo(),
             Command::Compare if loaded => self.ed.compare_toggle(),
             Command::CompareSnapshot if loaded => self.ed.compare_snapshot(),
+            Command::CompareScenes if loaded => {
+                self.view.diff = Some(super::diff::DiffUi::new(
+                    crate::editor::DiffSource::Current,
+                    if self.ed.original_scene().is_some() {
+                        crate::editor::DiffSource::Original
+                    } else {
+                        crate::editor::DiffSource::User(0)
+                    },
+                ));
+            }
             Command::PrevScene if loaded => self.ed.step_scene(-1),
             Command::NextScene if loaded => self.ed.step_scene(1),
             Command::Reload if self.ed.is_online() => self.ed.load_scene(),
@@ -248,7 +265,7 @@ impl App {
             }
             clicked
         };
-        let entries: [(bool, &str, Option<String>, Command); 16] = [
+        let entries: [(bool, &str, Option<String>, Command); 18] = [
             (
                 s.loaded,
                 tr("Save to User Scene…"),
@@ -276,6 +293,7 @@ impl App {
                 None,
                 Command::ExportSetlist,
             ),
+            (s.setlist, tr("Print Setlist…"), None, Command::PrintSetlist),
             (
                 s.online && !s.backing_up,
                 tr("Export Tones to ZENOLOGY…"),
@@ -306,6 +324,12 @@ impl App {
                 None,
                 Command::CompareSnapshot,
             ),
+            (
+                s.loaded,
+                tr("Compare Scenes…"),
+                None,
+                Command::CompareScenes,
+            ),
             (s.loaded, tr("Previous Scene"), key("["), Command::PrevScene),
             (s.loaded, tr("Next Scene"), key("]"), Command::NextScene),
             (
@@ -316,7 +340,7 @@ impl App {
             ),
         ];
         for (i, (enabled, text, short, c)) in entries.into_iter().enumerate() {
-            if [5, 7, 9, 11, 13].contains(&i) {
+            if [5, 8, 10, 12, 15].contains(&i) {
                 ui.separator();
             }
             if item(ui, enabled, text, short) {

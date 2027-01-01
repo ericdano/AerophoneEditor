@@ -22,13 +22,22 @@ use crate::i18n::{tr, trn};
 use crate::midi::{self, Link, Waker};
 use crate::tr;
 
+mod clipboard;
 mod compare;
+mod diff;
 mod favorites;
 mod library;
+mod organize;
 mod playlist;
+mod print;
+mod variation;
+pub use clipboard::{Clip, Section, CONTROLLERS};
+pub use diff::{DiffRow, DiffSource};
 pub use favorites::{parse_tags, Favorites, Item, Mark};
 pub use library::{SystemJob, ToneJob};
+pub use organize::{slot_label, Organize, SlotOp};
 pub use playlist::{Entry, Playlist};
+pub use variation::{Rng, VaryGroup, VARY_GROUPS};
 
 const TAG_SETUP: u64 = 1;
 const TAG_SCENE: u64 = 2;
@@ -41,6 +50,8 @@ const TAG_LIB: u64 = 300;
 
 /// Edits to the same setting this close together undo as one step.
 const UNDO_MERGE: Duration = Duration::from_millis(1200);
+/// How much breath history the monitor keeps.
+pub const BREATH_LOG: Duration = Duration::from_secs(30);
 /// The instrument needs a moment to load a newly chosen scene or tone.
 const SETTLE: Duration = Duration::from_millis(300);
 
@@ -70,6 +81,8 @@ pub struct Edit {
     pub new: Vec<u8>,
     pub label: String,
     at: Instant,
+    /// Edits with the same nonzero group undo and redo together (a paste).
+    group: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +124,8 @@ pub struct Backup {
     block_mode: bool,
     gave_up: Vec<u16>,
     pub started: Instant,
+    /// Reading scenes to move, swap or copy (see `organize`).
+    pub organize: Option<Organize>,
 }
 
 impl Backup {
@@ -211,6 +226,8 @@ pub struct Restore {
     /// The Temporary Scene was used for staging scenes.
     scenes_started: bool,
     cancelled: bool,
+    /// Writing scenes to their new slots (see `organize`).
+    pub organize: Option<Organize>,
 }
 
 /// Where each scene in a `.syx` file goes: backed-up user scenes return to
@@ -356,6 +373,8 @@ pub struct Editor {
     sys_job: Option<SystemJob>,
     /// Breath controller value and when it last moved (from the unit's MIDI out).
     pub breath: (u8, Instant),
+    /// The breath values of the last [`BREATH_LOG`] (breath monitor).
+    pub breath_log: std::collections::VecDeque<(Instant, u8)>,
     pub note: Option<u8>,
     /// Pitch bend from the unit (-8192..8191) and when it last moved.
     pub bend: (i16, Instant),
@@ -386,6 +405,12 @@ pub struct Editor {
     tone_list_asked: Option<Instant>,
     /// A/B compare (see `compare`).
     compare: compare::Compare,
+    /// Copied scene sections and tones (see `clipboard`).
+    pub clipboard: Option<Clip>,
+    /// The last group number of edits that undo together.
+    edit_groups: u64,
+    /// Scenes read or opened for Compare Scenes (see `diff`).
+    peeks: diff::Peeks,
 }
 
 impl Default for Editor {
@@ -418,6 +443,7 @@ impl Editor {
             tone_job: None,
             sys_job: None,
             breath: (0, now),
+            breath_log: Default::default(),
             note: None,
             bend: (0, now),
             last_rx: None,
@@ -436,6 +462,9 @@ impl Editor {
             names_after_scene: false,
             tone_list_asked: None,
             compare: compare::Compare::default(),
+            clipboard: None,
+            edit_groups: 0,
+            peeks: diff::Peeks::default(),
         }
     }
 
@@ -497,6 +526,7 @@ impl Editor {
                 changed: false,
                 stored: false,
                 song: song.to_string(),
+                note: String::new(),
             })
             .collect();
         self.saved_playlist = Some(std::mem::replace(&mut self.playlist, demo));
@@ -556,6 +586,10 @@ impl Editor {
         self.restore = None;
         self.tone_job = None;
         self.sys_job = None;
+        self.peeks = diff::Peeks {
+            file: self.peeks.file.take(),
+            ..Default::default()
+        };
     }
 
     pub fn is_online(&self) -> bool {
@@ -703,7 +737,17 @@ impl Editor {
         }
         self.channel_in.push(m.to_vec());
         match (m.first().map(|s| s & 0xF0), m.get(1), m.get(2)) {
-            (Some(0xB0), Some(&2 | &11), Some(&v)) => self.breath = (v, now),
+            (Some(0xB0), Some(&2 | &11), Some(&v)) => {
+                self.breath = (v, now);
+                self.breath_log.push_back((now, v));
+                while self
+                    .breath_log
+                    .front()
+                    .is_some_and(|(t, _)| now.duration_since(*t) > BREATH_LOG)
+                {
+                    self.breath_log.pop_front();
+                }
+            }
             (Some(0xE0), Some(&lsb), Some(&msb)) => {
                 self.bend = (((i16::from(msb) << 7) | i16::from(lsb)) - 8192, now)
             }
@@ -777,6 +821,7 @@ impl Editor {
                     TAG_BACKUP => self.backup_next(),
                     TAG_RESTORE => self.restore_check(),
                     TAG_LIB => self.library_read_done(),
+                    diff::TAG_PEEK => self.peek_done(),
                     _ => {}
                 }
             }
@@ -828,6 +873,7 @@ impl Editor {
             }
         }
         self.library_data(addr, bytes);
+        self.peek_data(addr, bytes);
         let before = self.current_scene();
         self.setup.apply(addr, bytes);
         if self.setup.is_loaded() && !restoring {
@@ -1171,6 +1217,38 @@ impl Editor {
             new,
             label: label.to_string(),
             at: now,
+            group: 0,
+        });
+        if self.undo.len() > 500 {
+            self.undo.remove(0);
+        }
+    }
+
+    /// A number for a group of edits that undo together.
+    fn next_group(&mut self) -> u64 {
+        self.edit_groups += 1;
+        self.edit_groups
+    }
+
+    /// Add one edit of a group to the undo list (never merged).
+    fn push_edit(
+        &mut self,
+        target: Target,
+        addr: Addr,
+        old: Vec<u8>,
+        new: Vec<u8>,
+        label: &str,
+        group: u64,
+    ) {
+        self.redo.clear();
+        self.undo.push(Edit {
+            target,
+            addr,
+            old,
+            new,
+            label: label.to_string(),
+            at: Instant::now(),
+            group,
         });
         if self.undo.len() > 500 {
             self.undo.remove(0);
@@ -1274,11 +1352,15 @@ impl Editor {
         if !self.undo.is_empty() && self.compare_refuses(None) {
             return;
         }
-        if let Some(e) = self.undo.pop() {
+        while let Some(e) = self.undo.pop() {
             let old = e.old.clone();
             self.apply_edit(&e, &old);
             self.tell(tr!("Undid {what}", what = e.label));
+            let group = e.group;
             self.redo.push(e);
+            if group == 0 || self.undo.last().is_none_or(|l| l.group != group) {
+                break;
+            }
         }
     }
 
@@ -1286,11 +1368,15 @@ impl Editor {
         if !self.redo.is_empty() && self.compare_refuses(None) {
             return;
         }
-        if let Some(e) = self.redo.pop() {
+        while let Some(e) = self.redo.pop() {
             let new = e.new.clone();
             self.apply_edit(&e, &new);
             self.tell(tr!("Redid {what}", what = e.label));
+            let group = e.group;
             self.undo.push(e);
+            if group == 0 || self.redo.last().is_none_or(|l| l.group != group) {
+                break;
+            }
         }
     }
 
@@ -1348,6 +1434,7 @@ impl Editor {
             self.rename_scene(name);
         }
         self.session.write_scene(n);
+        self.forget_peeks();
         self.compare_saved();
         let model = self.device_name();
         let item = Item::UserScene(n);
@@ -1549,6 +1636,7 @@ impl Editor {
         self.scene_reload = None;
         self.tone_reload = [None; 4];
         self.compare_clear();
+        self.forget_peeks();
         self.restore = Some(Restore {
             items: what.scenes,
             next: 0,
@@ -1569,6 +1657,7 @@ impl Editor {
             tones_done: None,
             scenes_started: false,
             cancelled: false,
+            organize: None,
         });
         self.restore_continue();
     }
@@ -1730,7 +1819,13 @@ impl Editor {
     }
 
     fn finish_restore(&mut self) {
-        let Some(r) = self.restore.take() else { return };
+        let Some(mut r) = self.restore.take() else {
+            return;
+        };
+        if let Some(o) = r.organize.take() {
+            self.organize_done(&r, &o);
+            return self.restore_return(&r);
+        }
         let secs = r.started.elapsed().as_secs();
         let dev = self.device_name();
         // What was written.
@@ -1825,8 +1920,13 @@ impl Editor {
                 problems = problems.join("; ")
             ));
         }
+        self.restore_return(&r);
+    }
+
+    /// After writing scenes: back to the scene the unit was on (this also
+    /// reloads the editor).
+    fn restore_return(&mut self, r: &Restore) {
         if r.scenes_started {
-            // Back to the scene the AE-30 was on (this also reloads the editor).
             match r.return_to {
                 Some((m, l, p)) => {
                     self.session.select_scene(m, l, p);
@@ -1889,6 +1989,7 @@ impl Editor {
             block_mode: false,
             gave_up: Vec::new(),
             started: Instant::now(),
+            organize: None,
         });
         self.backup_continue();
     }
@@ -2003,6 +2104,7 @@ impl Editor {
     pub fn cancel_backup(&mut self) {
         let Some(b) = &mut self.backup else { return };
         b.cancelled = true;
+        let organizing = b.organize.is_some();
         if self.part1_busy() {
             // Finishes once Part 1 is put back.
             return self.cancel_tones();
@@ -2015,7 +2117,11 @@ impl Editor {
         self.session.abort(TAG_LIB);
         self.pending.remove(&TAG_BACKUP);
         self.pending.remove(&TAG_LIB);
-        self.tell(tr("Backup cancelled"));
+        self.tell(if organizing {
+            tr("Nothing was changed.")
+        } else {
+            tr("Backup cancelled")
+        });
     }
 
     /// Read the next scene still missing, block by block (requests sent
@@ -2060,7 +2166,12 @@ impl Editor {
     }
 
     fn finish_backup(&mut self) {
-        let Some(b) = self.backup.take() else { return };
+        let Some(mut b) = self.backup.take() else {
+            return;
+        };
+        if let Some(o) = b.organize.take() {
+            return self.organize_read(b, o);
+        }
         if b.zenology {
             return self.finish_zenology(b);
         }

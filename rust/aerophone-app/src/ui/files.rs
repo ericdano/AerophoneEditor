@@ -27,6 +27,8 @@ pub enum Open {
     Setlist,
     /// A .syx backup whose user tones go into a ZENOLOGY tone bank.
     ToneBackup,
+    /// A .syx scene or backup to compare scenes with.
+    DiffFile,
 }
 
 impl Open {
@@ -34,7 +36,7 @@ impl Open {
         match self {
             Open::Tone(_) => TONE_IN,
             Open::Setlist => SETLIST,
-            Open::Import | Open::Restore | Open::ToneBackup => SYX,
+            Open::Import | Open::Restore | Open::ToneBackup | Open::DiffFile => SYX,
         }
     }
 }
@@ -103,4 +105,15 @@ pub fn save_setlist(name: &str) -> Option<PathBuf> {
 /// Ask where to save a ZENOLOGY tone bank (.bin), suggesting `name`.
 pub fn save_zenology(name: &str) -> Option<PathBuf> {
     save_as(name, ZENOLOGY)
+}
+
+/// Open a local file (a page to print) in the web browser.
+pub fn show_in_browser(ctx: &eframe::egui::Context, path: &std::path::Path) {
+    let p = path.to_string_lossy().replace('\\', "/");
+    let url = if p.starts_with('/') {
+        format!("file://{p}")
+    } else {
+        format!("file:///{p}")
+    };
+    ctx.open_url(eframe::egui::OpenUrl::new_tab(url.replace(' ', "%20")));
 }

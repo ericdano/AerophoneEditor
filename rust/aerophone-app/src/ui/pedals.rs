@@ -29,8 +29,11 @@ impl App {
             || v.update
             || v.pl_name.is_some()
             || v.pl_song.is_some()
+            || v.pl_note.is_some()
             || v.pl_confirm.is_some()
             || v.tag_edit.is_some()
+            || v.organize.is_some()
+            || v.diff.is_some()
             || egui::Popup::is_any_open(ctx)
     }
 

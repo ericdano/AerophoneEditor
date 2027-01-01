@@ -43,6 +43,8 @@ pub struct Entry {
     pub stored: bool,
     /// The song this entry is for ("" = none); shown with the scene name.
     pub song: String,
+    /// Performance notes ("" = none; may have line breaks).
+    pub note: String,
 }
 
 impl Entry {
@@ -187,6 +189,7 @@ impl Playlist {
                         stored: *stored == "1" && slot.is_some(),
                         slot,
                         song: String::new(),
+                        note: String::new(),
                     });
                 }
                 // The song of the entry before (its own line, so older
@@ -194,6 +197,11 @@ impl Playlist {
                 ["song", song] => {
                     if let Some(e) = lists.last_mut().and_then(|l| l.entries.last_mut()) {
                         e.song = song.to_string();
+                    }
+                }
+                ["note", note] => {
+                    if let Some(e) = lists.last_mut().and_then(|l| l.entries.last_mut()) {
+                        e.note = setlist::unescape_note(note);
                     }
                 }
                 ["spare", slot, name] => {
@@ -236,6 +244,9 @@ impl Playlist {
                 );
                 if !e.song.is_empty() {
                     s += &format!("song\t{}\n", e.song.replace(['\t', '\n'], " "));
+                }
+                if !e.note.trim().is_empty() {
+                    s += &format!("note\t{}\n", setlist::escape_note(e.note.trim()));
                 }
             }
         }
@@ -280,6 +291,25 @@ impl Playlist {
             .filter_map(|e| e.slot.as_ref().map(|s| s.0))
             .chain(self.spare.iter().map(|s| s.0))
     }
+
+    /// User scenes moved to other slots (`to(n)`: where the scene in slot
+    /// `n` went, None if it stayed): entries keep pointing at their scenes
+    /// and reserved slots.
+    pub fn remap_user_scenes(&mut self, to: impl Fn(u16) -> Option<u16>) {
+        for e in self.lists.iter_mut().flat_map(|l| &mut l.entries) {
+            if let Some(SceneRef::User(n)) = e.source_ref() {
+                if let Some(m) = to(n - 1) {
+                    e.source = Some((85, (m / 50) as u8, (m % 50) as u8));
+                }
+            }
+            if let Some((n, _)) = &mut e.slot {
+                *n = to(*n).unwrap_or(*n);
+            }
+        }
+        for (n, _) in &mut self.spare {
+            *n = to(*n).unwrap_or(*n);
+        }
+    }
 }
 
 impl Playlist {
@@ -296,6 +326,7 @@ impl Playlist {
                     source: e.source,
                     changed: e.changed,
                     song: e.song.clone(),
+                    note: e.note.clone(),
                 })
                 .collect(),
         })
@@ -334,6 +365,7 @@ impl Playlist {
                     slot: None,
                     stored: false,
                     song: e.song,
+                    note: e.note,
                 })
                 .collect(),
         });
@@ -402,7 +434,7 @@ impl Editor {
         }
     }
 
-    fn save_playlist(&mut self) {
+    pub(super) fn save_playlist(&mut self) {
         if let Err(e) = self.playlist.save(self.session.device) {
             self.warn(e);
         }
@@ -461,6 +493,7 @@ impl Editor {
             changed: self.dirty || source.is_none(),
             stored: false,
             song: String::new(),
+            note: String::new(),
         };
         let name = entry.name();
         self.playlist.entries_mut().push(entry);
@@ -538,6 +571,14 @@ impl Editor {
         let name = name.trim();
         if let (Some(list), false) = (self.playlist.lists.get_mut(l), name.is_empty()) {
             list.name = name.to_string();
+            self.save_playlist();
+        }
+    }
+
+    /// Set the notes of entry `i` of the shown setlist ("" clears them).
+    pub fn playlist_set_note(&mut self, i: usize, note: &str) {
+        if let Some(e) = self.playlist.entries_mut().get_mut(i) {
+            e.note = note.trim().replace('\t', " ");
             self.save_playlist();
         }
     }
@@ -852,6 +893,7 @@ mod tests {
             changed: true,
             stored: true,
             song: "Autumn Leaves".into(),
+            note: String::new(),
         });
         p.entries_mut().push(Entry {
             scene: scene("B"),
@@ -860,6 +902,7 @@ mod tests {
             changed: true,
             stored: false,
             song: String::new(),
+            note: String::new(),
         });
         p.spare.push((598, "Old".into()));
         let text = p.to_text();
@@ -893,6 +936,7 @@ mod tests {
                 changed: true,
                 stored: false,
                 song: String::new(),
+                note: String::new(),
             });
         }
         assert_eq!(ed.playlist_slot(0), Some(599));
@@ -923,6 +967,7 @@ mod tests {
             changed: true,
             stored: false,
             song: String::new(),
+            note: String::new(),
         });
         ed.playlist_play(0);
         let e = &ed.playlist.entries()[0];
@@ -950,6 +995,7 @@ mod tests {
             changed: false,
             stored: false,
             song: String::new(),
+            note: String::new(),
         };
         // Same name in U01-07: selected by number.
         ed.playlist.entries_mut().push(entry("VA Simple Sine"));
@@ -980,6 +1026,7 @@ mod tests {
             changed: false,
             stored: false,
             song: String::new(),
+            note: String::new(),
         };
         ed.playlist
             .entries_mut()
@@ -1021,6 +1068,7 @@ mod tests {
             changed: true,
             stored: true,
             song: "Autumn Leaves".into(),
+            note: String::new(),
         });
         ed.playlist.entries_mut().push(Entry {
             scene: scene("Pad"),
@@ -1029,6 +1077,7 @@ mod tests {
             changed: false,
             stored: false,
             song: String::new(),
+            note: String::new(),
         });
         ed.user_names[599] = "Solo".into();
         ed.playlist.spare.push((598, "Old".into()));
@@ -1085,6 +1134,7 @@ mod tests {
             changed: true,
             stored: false,
             song: "Blue Bossa".into(),
+            note: String::new(),
         });
         let path = std::env::temp_dir().join(format!(
             "ae30-setlist-test-{}.{}",

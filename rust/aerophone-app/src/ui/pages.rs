@@ -9,11 +9,120 @@ use aerophone_core::params::{data, Param, Table};
 use super::theme::{self, palette};
 use super::widgets::{self, Env};
 use super::{FxSel, Tab, View};
-use crate::editor::{Editor, Target};
+use crate::editor::{Editor, Section, Target};
 use crate::i18n::{mark, tr};
 use crate::tr;
 
 const CARD_W: f32 = 370.0;
+
+/// How far a variation goes: (name for `tr`, share of each range).
+const VARY_AMOUNTS: [(&str, f64); 3] = [
+    (mark("Subtle"), 0.03),
+    (mark("Medium"), 0.08),
+    (mark("Bold"), 0.2),
+];
+
+/// The Variation menu of the Tone page: stays open, so each press makes
+/// another variation (each one Undo step).
+fn vary_menu(ui: &mut Ui, view: &mut View, ed: &mut Editor, part: u8) {
+    use egui::containers::menu::{MenuButton, MenuConfig};
+    let pal = palette(ui);
+    MenuButton::new(tr("Variation"))
+        .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+        .ui(ui, |ui| {
+            ui.set_max_width(300.0);
+            ui.label(
+                RichText::new(tr("Nudge settings of this tone by a random amount. Each press is one Undo step; Compare with Original plays the tone as it was."))
+                    .size(12.0)
+                    .color(pal.weak),
+            );
+            ui.add_space(4.0);
+            let amounts: Vec<(usize, &str)> = VARY_AMOUNTS
+                .iter()
+                .enumerate()
+                .map(|(i, (l, _))| (i, tr(l)))
+                .collect();
+            widgets::segmented(ui, &mut view.vary_amount, &amounts);
+            ui.add_space(4.0);
+            for (i, (_, label)) in crate::editor::VARY_GROUPS.iter().enumerate() {
+                ui.checkbox(&mut view.vary_groups[i], tr(label));
+            }
+            ui.add_space(4.0);
+            let groups: Vec<crate::editor::VaryGroup> = crate::editor::VARY_GROUPS
+                .iter()
+                .zip(view.vary_groups)
+                .filter(|(_, on)| *on)
+                .map(|((g, _), _)| *g)
+                .collect();
+            let amount = VARY_AMOUNTS[view.vary_amount.min(2)].1;
+            if ui
+                .add_enabled(!groups.is_empty(), theme::primary(ui, tr("Make a variation")))
+                .clicked()
+            {
+                ed.vary_tone(part, &groups, amount, &mut view.vary_rng);
+            }
+        });
+}
+
+/// The Copy/Paste menu for `sections` (the first is the one shown; the
+/// rest are bigger or smaller choices).
+fn clip_menu(ui: &mut Ui, ed: &mut Editor, sections: &[Section]) {
+    let pal = palette(ui);
+    ui.menu_button(tr("Copy/Paste"), |ui| {
+        for s in sections {
+            let label = tr!("Copy {what}", what = s.label());
+            if ui
+                .add_enabled(ed.can_copy(s), egui::Button::new(label))
+                .clicked()
+            {
+                ed.copy_section(s.clone());
+                ui.close();
+            }
+        }
+        ui.separator();
+        let Some(clip) = ed.clipboard.clone() else {
+            ui.label(RichText::new(tr("Nothing copied yet")).color(pal.weak));
+            return;
+        };
+        let mut any = false;
+        let fits: Vec<&Section> = sections.iter().filter(|s| ed.can_paste(s)).collect();
+        for s in fits {
+            any = true;
+            let label = if clip.section == *s {
+                tr!(
+                    "Paste {what} from “{from}”",
+                    what = clip.section.label(),
+                    from = clip.from
+                )
+            } else {
+                tr!(
+                    "Paste {what} from “{from}” into {into}",
+                    what = clip.section.label(),
+                    from = clip.from,
+                    into = s.label()
+                )
+            };
+            if ui.button(label).clicked() {
+                ed.paste_section(s.clone());
+                ui.close();
+            }
+        }
+        if !any {
+            ui.label(
+                RichText::new(tr!(
+                    "Copied: {what} from “{from}” (it doesn't go here)",
+                    what = clip.section.label(),
+                    from = clip.from
+                ))
+                .color(pal.weak),
+            );
+        }
+    })
+    .response
+    .on_hover_text(tr(
+        "Copy these settings, or paste ones copied from another part, effect, controller or scene",
+    ));
+}
 
 /// A titled card of fixed width.
 fn card(ui: &mut Ui, title: &str, width: f32, add: impl FnOnce(&mut Ui)) {
@@ -282,6 +391,7 @@ pub fn part(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         if ui.button(tr!("Tone: {tone}", tone)).clicked() {
             view.tone_picker = Some(view.part);
         }
+        clip_menu(ui, ed, &[Section::Part(view.part)]);
     });
     ui.add_space(10.0);
     let t = Target::Scene;
@@ -537,6 +647,14 @@ pub fn effects(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                 if sel != ty {
                     ed.set(t, &block, type_p, sel);
                 }
+                let one = match view.fx {
+                    FxSel::Mfx(n) => Section::Mfx(n),
+                    FxSel::Ifx => Section::Ifx,
+                    FxSel::Chorus => Section::Chorus,
+                    FxSel::Delay => Section::Delay,
+                    FxSel::Reverb => Section::Reverb,
+                };
+                clip_menu(ui, ed, &[one, Section::Effects]);
             });
             if let FxSel::Mfx(n) = view.fx {
                 let follow = ed.value(t, &format!("Perf_part_{n}"), part_t.at(10).unwrap()) == Some(1);
@@ -852,6 +970,17 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
         }
         let tones: Vec<String> = parts_on(ed).into_iter().map(|p| ed.tone_label(p)).collect();
         ui.label(RichText::new(tones.join("  ·  ")).color(pal.weak));
+        // The entry's notes (Notes… in its context menu).
+        let note = ed
+            .playlist
+            .active
+            .and_then(|i| ed.playlist.entries().get(i))
+            .map(|e| e.note.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(note) = note {
+            ui.add_space(4.0);
+            ui.label(RichText::new(note).size(15.0).color(pal.amber));
+        }
     }
     ui.add_space(if short { 6.0 } else { 14.0 });
     // The four effect cards: one row of four, or 2×2 when that gives bigger
@@ -917,27 +1046,7 @@ pub fn live(ui: &mut Ui, ed: &mut Editor) {
 
 // ---- Controllers ---------------------------------------------------------------
 
-/// (key, name); show names with `tr`.
-pub const CONTROLLERS: [(&str, &str); 18] = [
-    ("breath_1", mark("Breath")),
-    ("bite_1", mark("Bite Down")),
-    ("bite_2", mark("Bite Up")),
-    ("sw_1", mark("S1 Button")),
-    ("sw_2", mark("S2 Button")),
-    ("key_1", mark("Side Key X")),
-    ("key_2", mark("Side Key C1")),
-    ("key_3", mark("Side Key C2")),
-    ("key_4", mark("Side Key C3")),
-    ("key_5", mark("Side Key C4")),
-    ("key_6", mark("Side Key C5")),
-    ("key_7", mark("Side Key Tc")),
-    ("key_8", mark("Side Key Ta")),
-    ("wheel_1", mark("Wheel Down")),
-    ("wheel_2", mark("Wheel Up")),
-    ("pad_1", mark("Thumb Pad")),
-    ("motion_1", mark("Motion")),
-    ("ctrl", mark("MIDI Control Mode")),
-];
+pub use crate::editor::CONTROLLERS;
 
 pub fn controllers(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
     if !ed.scene.is_loaded() {
@@ -1009,7 +1118,15 @@ pub fn controllers(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
         }
         let (key, name) = CONTROLLERS[view.ctl.min(CONTROLLERS.len() - 1)];
         ui.vertical(|ui| {
-            ui.label(theme::title(tr(name), 17.0));
+            ui.horizontal(|ui| {
+                ui.label(theme::title(tr(name), 17.0));
+                ui.add_space(10.0);
+                let mut sections = vec![Section::Controllers];
+                if key != "ctrl" {
+                    sections.insert(0, Section::Controller(assign_block(key, view.ctl_midi)));
+                }
+                clip_menu(ui, ed, &sections);
+            });
             ui.add_space(4.0);
             if key == "ctrl" {
                 flow(ui, |ui| {
@@ -1142,6 +1259,8 @@ pub fn tone(ui: &mut Ui, view: &mut View, ed: &mut Editor) {
                 if ui.button(tr("Change tone…")).clicked() {
                     view.tone_picker = Some(part);
                 }
+                clip_menu(ui, ed, &[Section::Tone(part)]);
+                vary_menu(ui, view, ed, part);
                 if ui
                     .button(tr("Export…"))
                     .on_hover_text(tr(
@@ -1444,6 +1563,8 @@ pub fn system(ui: &mut Ui, ed: &mut Editor) {
         });
     });
     ui.add_space(10.0);
+    super::breath::monitor(ui, ed);
+    ui.add_space(10.0);
     let table = data().table("Sys_common");
     let pick = |f: &dyn Fn(&str) -> bool| -> Vec<u32> {
         table
@@ -1452,7 +1573,10 @@ pub fn system(ui: &mut Ui, ed: &mut Editor) {
             .map(|p| p.off)
             .collect()
     };
-    let mut used = HashSet::new();
+    // Shown with the breath monitor.
+    let mut used: HashSet<u32> = pick(&super::breath::is_breath_setting)
+        .into_iter()
+        .collect();
     flow(ui, |ui| {
         let general = pick(&|l| {
             [

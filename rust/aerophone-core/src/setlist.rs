@@ -10,6 +10,8 @@
 //! entry<TAB>85,2,0<TAB>1                  an entry: bank select of the scene it
 //!                                         came from ("-" = none), edited since (0/1)
 //! song<TAB>Autumn Leaves                  optional: the entry's song name
+//! note<TAB>Intro 8 bars\nKey of F       optional: notes (\n = line break,
+//!                                         \\ = backslash)
 //! syx<TAB>F041100000…F7                   its scene, one SysEx message per line
 //! syx<TAB>…                               (hex; DT1s to the Temporary Scene,
 //! …                                        as an exported scene .syx)
@@ -44,6 +46,8 @@ pub struct FileEntry {
     pub changed: bool,
     /// "" = none.
     pub song: String,
+    /// Performance notes, may have line breaks ("" = none).
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -54,6 +58,32 @@ pub struct SetlistFile {
 
 fn clean(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ")
+}
+
+/// Notes on one line: line breaks as `\n`, backslashes doubled.
+pub fn escape_note(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace("\r\n", "\n")
+        .replace('\n', "\\n")
+        .replace(['\t', '\r'], " ")
+}
+
+/// The other way round.
+pub fn unescape_note(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -81,6 +111,9 @@ pub fn write(list: &SetlistFile, device: u8) -> Vec<u8> {
         s += &format!("entry\t{source}\t{}\n", u8::from(e.changed));
         if !e.song.is_empty() {
             s += &format!("song\t{}\n", clean(&e.song));
+        }
+        if !e.note.trim().is_empty() {
+            s += &format!("note\t{}\n", escape_note(e.note.trim()));
         }
         let syx = syx::scene_to_syx(&e.scene, device);
         for msg in syx::split(&syx) {
@@ -147,6 +180,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
                         source,
                         changed,
                         song: String::new(),
+                        note: String::new(),
                     },
                     Vec::new(),
                 ));
@@ -154,6 +188,11 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
             "song" => {
                 if let Some((e, _)) = &mut cur {
                     e.song = rest.trim().to_string();
+                }
+            }
+            "note" => {
+                if let Some((e, _)) = &mut cur {
+                    e.note = unescape_note(rest);
                 }
             }
             "syx" => {
@@ -196,18 +235,21 @@ mod tests {
                     source: Some((85, 2, 0)),
                     changed: true,
                     song: "Autumn Leaves – Ä".into(),
+                    note: "Intro 8 bars\nKey of F \\ n\tok".into(),
                 },
                 FileEntry {
                     scene: scene("Pad", 2),
                     source: Some((87, 64, 3)),
                     changed: false,
                     song: String::new(),
+                    note: String::new(),
                 },
                 FileEntry {
                     scene: scene("Mine", 3),
                     source: None,
                     changed: true,
                     song: "Line\nbreak".into(),
+                    note: String::new(),
                 },
             ],
         }
@@ -221,6 +263,8 @@ mod tests {
         assert_eq!((r.damaged, r.cut_short), (0, false));
         assert_eq!(r.list.name, "Friday gig");
         assert_eq!(r.list.entries.len(), 3);
+        assert_eq!(r.list.entries[0].note, "Intro 8 bars\nKey of F \\ n ok");
+        assert_eq!(r.list.entries[1].note, "");
         for (a, b) in l.entries.iter().zip(&r.list.entries) {
             assert_eq!(a.source, b.source);
             assert_eq!(a.changed, b.changed);

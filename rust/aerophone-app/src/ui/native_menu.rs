@@ -29,9 +29,11 @@ pub struct NativeMenu {
     redo: MenuItem,
     compare: CheckMenuItem,
     snapshot: MenuItem,
+    compare_scenes: MenuItem,
     backup: MenuItem,
     restore: MenuItem,
     export_setlist: MenuItem,
+    print_setlist: MenuItem,
     zenology: MenuItem,
     connect: MenuItem,
     themes: Vec<(ThemeChoice, CheckMenuItem)>,
@@ -74,6 +76,7 @@ impl NativeMenu {
         let restore = item(tr("Restore Backup…"), Command::Restore, None);
         let import_setlist = item(tr("Import Setlist…"), Command::ImportSetlist, None);
         let export_setlist = item(tr("Export Setlist…"), Command::ExportSetlist, None);
+        let print_setlist = item(tr("Print Setlist…"), Command::PrintSetlist, None);
         let zenology = item(
             tr("Export Tones to ZENOLOGY…"),
             Command::ExportZenology,
@@ -87,6 +90,7 @@ impl NativeMenu {
 
         let undo = item(tr("Undo"), Command::Undo, key(Code::KeyZ));
         let redo = item(tr("Redo"), Command::Redo, shift_key(Code::KeyZ));
+        let compare_scenes = item(tr("Compare Scenes…"), Command::CompareScenes, None);
         let snapshot = item(
             tr("Use Current as Original"),
             Command::CompareSnapshot,
@@ -172,6 +176,7 @@ impl NativeMenu {
             &sep(),
             &import_setlist,
             &export_setlist,
+            &print_setlist,
             &sep(),
             &zenology,
             &convert,
@@ -179,7 +184,8 @@ impl NativeMenu {
             &PredefinedMenuItem::close_window(Some(tr("Close Window"))),
         ]);
         let edit_menu = Submenu::new(tr("Edit"), true);
-        let _ = edit_menu.append_items(&[&undo, &redo, &sep(), &compare, &snapshot]);
+        let _ =
+            edit_menu.append_items(&[&undo, &redo, &sep(), &compare, &snapshot, &compare_scenes]);
         let _ = view_menu.append_items(&[
             &sep(),
             &theme_menu,
@@ -237,9 +243,11 @@ impl NativeMenu {
             redo,
             compare,
             snapshot,
+            compare_scenes,
             backup,
             restore,
             export_setlist,
+            print_setlist,
             zenology,
             connect,
             themes,
@@ -279,9 +287,11 @@ impl NativeMenu {
         self.compare.set_enabled(s.can_compare);
         self.compare.set_checked(s.comparing);
         self.snapshot.set_enabled(s.loaded && !s.comparing);
+        self.compare_scenes.set_enabled(s.loaded);
         self.backup.set_enabled(s.online && !s.backing_up);
         self.restore.set_enabled(s.online && !s.backing_up);
         self.export_setlist.set_enabled(s.setlist);
+        self.print_setlist.set_enabled(s.setlist);
         self.zenology.set_enabled(s.online && !s.backing_up);
         self.connect.set_text(if s.online {
             tr("Reconnect")
